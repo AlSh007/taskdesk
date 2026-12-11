@@ -9,6 +9,7 @@ import { composeMail, fetchThread, gmailAction, mirrorAction, readable, readMail
 import { slackReplyTarget, type InboxThread } from '../web/inbox-rules.ts';
 import { answeredToDone, applyMirror, autoOf, markMirrored, readInbox, retireAgent, rulesOf, setSourceSync, upsertThread } from './inbox.ts';
 import { getTask } from './store.ts';
+import { isNudged, settleFollowUps } from './inboxsend.ts';
 import { send } from './runner.ts';
 import { kitJson } from './kit.ts';
 import { slackView, type SlackView, type SlackViewInput } from '../kit/lib/slackview.mjs';
@@ -428,8 +429,10 @@ export async function syncPerson(person: string | null, research: (person: strin
   try {
     const out = (await kit(person, { sources })) as { results?: SyncResult[] };
     const jobs = applyResults(person, out.results ?? []);
+    // "Remind me if no reply" (inboxsend.ts): a reply that came in with this run ends it; one that came due stays in the Inbox.
+    await settleFollowUps(person).catch((e: Error) => console.error(`[inbox-sync] reminders: ${e.message}`));
     // Answered last by the person: out of the Inbox and out of the Gmail inbox (Slack: read).
-    for (const t of answeredToDone(person)) {
+    for (const t of answeredToDone(person, Date.now(), (t) => isNudged(person, t.id))) {
       markMirrored(person, t.id);
       jobs.push({ id: t.id, archive: true });
     }

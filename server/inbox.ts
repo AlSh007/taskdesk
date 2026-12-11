@@ -493,10 +493,12 @@ export function isAnswered(t: Pick<InboxThread, 'messages' | 'draft'>): boolean 
 export const MIRROR_QUIET = 3 * 60_000;
 /** Answered: a conversation whose newest message is the person's own leaves the Inbox (Done; archived in Gmail by the
  *  caller), like Superhuman; a new message from someone else brings it back. Returns the threads it closed. */
-export function answeredToDone(person: string | null, now = Date.now()): InboxThread[] {
+export function answeredToDone(person: string | null, now = Date.now(), keep: (t: InboxThread) => boolean = () => false): InboxThread[] {
   const data = readInbox(person);
   const out: InboxThread[] = [];
   for (const t of data.threads) {
+    // `keep`: a conversation marked "No reply yet" (server/inboxsend.ts) stays, though the newest message is the person's.
+    if (keep(t)) continue;
     if (t.state === 'done' || (t.snoozeUntil && t.snoozeUntil > now) || t.draft?.state === 'sending') continue;
     if (!isAnswered(t)) continue;
     t.state = 'done';
