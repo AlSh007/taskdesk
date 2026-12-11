@@ -1,7 +1,7 @@
 /* Send timing in the Inbox (web/SendTiming.tsx, docs/inbox.md "Send timing"): the "Sending… Undo (Z)" toast, the
    "Remind me" chip and menu, a conversation's "Scheduled for …" lines and the Scheduled view's empty state.
-   The toast slides up and fades in about 150 ms (ease-out); with reduced motion it is simply there. */
-.snd-toast { position: fixed; left: 24px; bottom: 24px; z-index: var(--z-toast); display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 4px 6px 4px 14px; overflow: hidden; background: var(--pill-bg); color: var(--pill-ink); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); animation: snd-up var(--dur-fast) var(--ease); }
+   The toast sits at the bottom middle, clear of the sidebar, and slides up and fades in about 150 ms (ease-out); with reduced motion it is simply there. */
+.snd-toast { position: fixed; left: 50%; translate: -50% 0; bottom: 24px; z-index: var(--z-toast); display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 4px 6px 4px 14px; overflow: hidden; background: var(--pill-bg); color: var(--pill-ink); border-radius: var(--radius-md); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); animation: snd-up var(--dur-fast) var(--ease); }
 .snd-toast .btn { color: inherit; }
 .snd-toast.sent, .snd-toast.failed { padding-right: 14px; }
 @keyframes snd-up { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }

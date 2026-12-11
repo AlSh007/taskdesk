@@ -4,6 +4,7 @@
 // typing), a conversation's "Scheduled for …" line, the Scheduled view and the undo window's row in Settings.
 // The rules are pure in sendlater.ts. Styles: css/inbox-send.css.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "./api.ts";
 import { Button, IconButton, Menu, Segmented } from "./ui.tsx";
 import { I } from "./icons.tsx";
@@ -237,7 +238,8 @@ export function TimePicker({ remind = false, onPick, onClose }: { remind?: boole
     if (e.key === "Enter") return take(), rows[sel]?.run();
     e.stopPropagation();
   };
-  return (
+  // In a portal: the thread pane is a containing block for fixed elements, so the scrim would cover only that pane.
+  return createPortal(
     <div className="scrim" onMouseDown={onClose}>
       <div /* design-lint: allow the same picker as the reminder dialog (dialogs.tsx RemindDialog) */ className="dialog remind-dialog snd-picker" role="dialog" aria-label={remind ? tr("Remind me if no reply") : tr("Send later")} onMouseDown={(e) => e.stopPropagation()} onKeyDown={onKey}>
         <h2>{remind ? tr("Remind me if no reply") : tr("Send later")}</h2>
@@ -269,7 +271,8 @@ export function TimePicker({ remind = false, onPick, onClose }: { remind?: boole
           </span>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
