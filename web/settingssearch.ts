@@ -87,6 +87,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "behavior", label: "Bring Taskdesk to the front when a task needs you", words: "focus raise window popup foreground", only: ["electron"] }, // i18n-ignore
   { section: "behavior", label: "Sound when a task needs you", words: "sound chime audio ding beep alert ping own custom mp3 upload" }, // i18n-ignore
   { section: "behavior", label: "Open the next task after Archive or a reminder", words: "auto next inbox flow" }, // i18n-ignore
+  { section: "behavior", label: "Undo send", words: "inbox mail send delay cancel take back seconds undo window gmail" }, // i18n-ignore
   { section: "behavior", label: "Shortcut hints", words: "key hints tips keyboard" }, // i18n-ignore
   { section: "behavior", label: "Voice input", words: "mic microphone dictation speech voice messages transcribe fn" }, // i18n-ignore
   { section: "voice", label: "Voice", words: "speech to text transcription dictation whisper parakeet model mic" }, // i18n-ignore

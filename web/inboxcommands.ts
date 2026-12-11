@@ -29,6 +29,9 @@ export type InboxAct =
   | "view:inbox"
   | "view:done"
   | "view:snoozed"
+  | "view:scheduled"
+  | "sendlater"
+  | "remind"
   | "view:channels"
   | "source:all"
   | `source:${string}`
@@ -78,7 +81,7 @@ export function takeAct(id: string, ready: (a: InboxAct) => boolean = () => true
   return a;
 }
 /** Acts only the open thread can run (the list opens the conversation first). */
-export const THREAD_ACTS: ReadonlySet<InboxAct> = new Set(["reply", "all", "forward", "star", "label", "trash", "ask"]);
+export const THREAD_ACTS: ReadonlySet<InboxAct> = new Set(["reply", "all", "forward", "star", "label", "trash", "ask", "sendlater", "remind"]);
 
 export type InboxCommand = { act: InboxAct; label: string; keys?: string; hint?: string };
 
@@ -104,6 +107,8 @@ export function inboxCommands(s: InboxSel | null): InboxCommand[] {
     if (mail) c("trash", t("Move to the trash"), "#");
     c("ask", t("Ask its agent"), "A");
     c(th.unread ? "read" : "unread", th.unread ? t("Mark read") : t("Mark unread"), "U");
+    c("sendlater", t("Send later: pick a time"), "⌘⇧↵");
+    c("remind", t("Remind me if no reply"), "⇧H");
     if (th.url) c("open", src?.channel === "email" ? t("Open in Gmail") : t("Open in {channel}", { channel: via }), "⇧O");
   }
   if (s.sources.some((x) => x.channel === "email" && !!x.connector)) out.push({ act: "compose", label: t("New mail"), keys: "C" });
@@ -114,7 +119,7 @@ export function inboxCommands(s: InboxSel | null): InboxCommand[] {
     for (const x of s.splits) out.push({ act: `split:${x.id}`, label: t("Go to the split {name}", { name: x.name }) });
     out.push({ act: "splits:edit", label: t("Edit splits: add, rename, reorder, remove") });
   }
-  out.push({ act: "view:inbox", label: t("Go to the Inbox") }, { act: "view:done", label: t("Go to the Archive") }, { act: "view:snoozed", label: t("Go to Later") }, { act: "view:channels", label: t("Go to Channels and style") });
+  out.push({ act: "view:inbox", label: t("Go to the Inbox") }, { act: "view:done", label: t("Go to the Archive") }, { act: "view:snoozed", label: t("Go to Later") }, { act: "view:scheduled", label: t("Go to Scheduled sends") }, { act: "view:channels", label: t("Go to Channels and style") });
   if (s.sources.length > 1) {
     out.push({ act: "source:all", label: t("Go to all channels") });
     for (const x of s.sources) out.push({ act: `source:${x.id}`, label: t("Go to the channel {name}", { name: x.label || x.account }), hint: channelName(x.channel) });

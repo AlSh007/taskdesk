@@ -117,6 +117,7 @@ import { boldRow, isUnread } from "./unread.ts";
 import { DEFAULT_SIDEBAR, NO_FOLDER, addFolder, moveToFolder, sectionize } from "./sidesort.ts";
 import { IssuesPage, TODOS_DISPLAY, TODOS_GROUP, TODOS_ORDER, TODOS_WHO } from "./Issues.tsx";
 import { Badge as InboxBadge, INBOX_EVENT, InboxList, InboxNoSession, InboxThreadPane, useInbox } from "./InboxPage.tsx";
+import { SendingToast, UndoSendRow } from "./SendTiming.tsx";
 import { needsCount as inboxNeeds } from "./inbox-rules.ts";
 import { INBOX_ACT, inboxCommands, inboxSel, keptInboxSource } from "./inboxcommands.ts";
 import { MailCompose } from "./MailCompose.tsx";
@@ -678,6 +679,8 @@ export function App() {
   };
   const featOn = (f: Feature) => featureOn(f, featureSet, featureUse);
   const inboxOn = featOn("inbox");
+  // Undo of a held send opens its conversation again (SendTiming.tsx).
+  const openInboxThread = useCallback((id: string) => go({ page: "inbox", thread: id }), [go]);
   const assistantOn = featOn("assistant");
   const passwordsOn = server && featOn("passwords");
   // Developer (features.ts): folders, branches, the terminal, changes, places and model details. Off for everyday use.
@@ -5274,6 +5277,7 @@ export function App() {
               <SetSwitch label={tr("Open the next task after Archive or a reminder")} tip={tr("After Archive, a merge or a reminder the task in Needs you that waits longest opens; a task that goes on stays open; this device")} on={autoNext} onChange={toggleAutoNext} />
               <SetSwitch label={tr("Shortcut hints")} tip={tr("After a click on a main action (Archive, Later, the mic, …) its key shows for a moment; rarely, and no more once you use the key; this device")} on={keyHints} onChange={toggleKeyHints} />
               <SetSwitch label={tr("Voice input")} tip={tr("The mic and ⌃⌥R (voice messages), hold fn in the desktop app (dictation), the phone's mic; off when you dictate with another tool; all your devices")} on={voiceOn} onChange={toggleVoice} />
+              {inboxOn && <UndoSendRow />}
               <SetSwitch label={tr("Show Bots")} tip={tr("Bots: tasks with a job that wake up on their own; off hides them for you, your Bots keep waking up")} on={showBots} onChange={toggleShowBots} />
               <SetSwitch label={tr("Task names in the app's language")} tip={tr("New tasks get their name and summary in the app's language; off: in the language the task is written in")} on={namesInAppLang} onChange={toggleNamesInAppLang} />
               {devOn && <SetRow label={tr("Compact at")} tip={tr("When a task's conversation gets compacted: 400k is cheaper and faster per request, 1M keeps more context and uses more of the limits; for all your tasks, ⇧K changes one task")}>
@@ -6570,6 +6574,7 @@ export function App() {
         />
       )}
       {inboxPage && inbox && <MailCompose sources={inbox.sources} filtered={keptInboxSource()} flash={flash} onSent={() => window.dispatchEvent(new Event(INBOX_EVENT))} />}
+      {inboxOn && <SendingToast onOpen={openInboxThread} />}
       {palette && (
         <CommandPalette
           commands={paletteCommands()}

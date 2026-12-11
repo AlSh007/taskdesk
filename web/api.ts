@@ -738,6 +738,13 @@ const rawApi = {
   inboxSearch: (q: string) => call<InboxSearchResult>('GET', `/api/inbox/search?q=${encodeURIComponent(q)}`),
   inboxOpen: (source: string, ext: string) => call<InboxThread>('POST', '/api/inbox/open', { source, ext }),
   // New mail (C, MailCompose.tsx): the people of the synced mail, and the person's own Send of a new Gmail thread.
+  // Send timing (server/inboxsend.ts, docs/inbox.md "Send timing"): Undo send, Send later, "Remind me if no reply".
+  inboxOutbox: () => call<{ undoSeconds: import('./sendlater.ts').UndoSeconds; items: import('./sendlater.ts').OutItem[]; followups: import('./sendlater.ts').FollowUp[] }>('GET', '/api/inbox/outbox'),
+  inboxOutSend: (send: { key: string; kind: 'reply' | 'compose'; thread?: string; source?: string; body: import('./sendlater.ts').OutBody; sendAt?: number; tz?: string; remind?: import('./sendlater.ts').Remind }) => call<{ item: import('./sendlater.ts').OutItem; thread?: InboxThread }>('POST', '/api/inbox/outbox', send),
+  inboxOutCancel: (id: string) => call<{ item: import('./sendlater.ts').OutItem; thread?: InboxThread }>('POST', `/api/inbox/outbox/${encodeURIComponent(id)}/cancel`),
+  inboxOutRestore: (id: string) => call<{ item: import('./sendlater.ts').OutItem; thread?: InboxThread }>('POST', `/api/inbox/outbox/${encodeURIComponent(id)}/restore`),
+  inboxFollowUpCancel: (id: string) => call<{ followup: import('./sendlater.ts').FollowUp }>('POST', `/api/inbox/outbox/followups/${encodeURIComponent(id)}/cancel`),
+  inboxUndoWindow: (undoSeconds: number) => call<{ undoSeconds: import('./sendlater.ts').UndoSeconds }>('POST', '/api/inbox/outbox/settings', { undoSeconds }),
   inboxContacts: () => call<{ contacts: import('./mailcompose.ts').Contact[] }>('GET', '/api/inbox/contacts'),
   inboxCompose: (mail: { key?: string; source: string; to: string; cc?: string; bcc?: string; subject?: string; text: string }) => call<{ ok: boolean; messageId?: string; url?: string; to?: string[]; thread?: InboxThread }>('POST', '/api/inbox/compose', mail),
   /** `cards`: also my done cards' to-dos (they are issues too; older phone apps leave them out). */

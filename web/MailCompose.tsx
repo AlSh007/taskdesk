@@ -10,6 +10,9 @@ import { useT } from "./i18n.ts";
 import { INBOX_COMPOSE } from "./inboxcommands.ts";
 import { emailsIn, emptyDraft, isBlank, lastPart, mailSources, matchContacts, pickInto, recipientsProblem, sendingSource, type Contact, type MailDraft } from "./mailcompose.ts";
 import { channelName, type InboxSource } from "./inbox-rules.ts";
+import { RemindControl, sendTimed, TimePicker } from "./SendTiming.tsx";
+import type { Remind } from "./sendlater.ts";
+import { whenAt } from "./i18n.ts";
 
 const KEY = "inbox:compose";
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^\w-]/g, "");
@@ -98,6 +101,10 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
   // that may have left ("Not sure it went out") only "Send anyway" makes a new attempt.
   const attempt = useRef(newKey());
   const [unsure, setUnsure] = useState<string | null>(null);
+  // Send timing (SendTiming.tsx): "Remind me if no reply" (⌘⇧H) and Send later (⌘⇧↵).
+  const [remind, setRemind] = useState<Remind | null>(null);
+  const [remindOpen, setRemindOpen] = useState(false);
+  const [laterOpen, setLaterOpen] = useState(false);
   const refs = { to: useRef<HTMLInputElement>(null), cc: useRef<HTMLInputElement>(null), bcc: useRef<HTMLInputElement>(null) };
   const subject = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
@@ -134,7 +141,8 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
   const set = (f: Partial<MailDraft>) => setDraft((d) => (d ? { ...d, ...f } : d));
   const close = useCallback(() => (setDraft(null), setUnsure(null)), []);
   const discard = () => (keepDraft(null), setDraft(null), flash(tr("Draft discarded")));
-  const send = (anyway = false) => {
+  // ⌘↵ sends after the person's undo window, held on the service (Undo puts the draft back here); `at`: Send later.
+  const send = (anyway = false, at?: number) => {
     if (!draft || posting) return;
     if (unsure && !anyway) return flash(tr("Check your Sent mail first: it may have gone out. Send anyway sends it again."));
     if (anyway) (attempt.current = newKey(), setUnsure(null));
@@ -148,24 +156,30 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
     if (!draft.text.trim() && !draft.subject.trim()) return flash(tr("Nothing to send: write a subject or a text.")), body.current?.focus();
     setPosting(true);
     const clean = (v: string) => v.trim().replace(/,\s*$/, "");
-    api.inboxCompose({ key: attempt.current, source: draft.source, to: clean(draft.to), cc: clean(draft.cc), bcc: clean(draft.bcc), subject: draft.subject, text: draft.text }).then(
+    const who = clean(draft.to);
+    sendTimed({ kind: "compose", key: attempt.current, source: draft.source, body: { to: who, cc: clean(draft.cc), bcc: clean(draft.bcc), subject: draft.subject, text: draft.text }, sendAt: at, remind, what: tr("Sent {name}", { name: draft.subject.trim() ? `“${draft.subject.trim().slice(0, 40)}”` : who }), snapshot: { ...draft } }).then(
       (r) => {
         setPosting(false);
         attempt.current = newKey();
         keepDraft(null);
         setDraft(null);
-        flash(tr("Sent to {who}", { who: (r.to ?? []).join(", ") || clean(draft.to) }));
-        onSent?.(r.thread?.id ?? null);
+        setRemind(null);
+        if (r.item.state === "waiting" && !r.item.undo) flash(tr("Scheduled for {when}", { when: whenAt(r.item.sendAt) }), { undo: true });
+        else if (r.item.state === "sent") flash(tr("Sent to {who}", { who }));
+        onSent?.(r.item.thread ?? null);
       },
-      (e: Error) => {
+      (e: Error & { unsure?: boolean }) => {
         setPosting(false);
-        if (/^Not sure it went out/.test(e.message)) return setUnsure(e.message);
+        if (e.unsure || /^Not sure it went out/.test(e.message)) return setUnsure(e.message);
         attempt.current = newKey();
         flash(tr("Not sent: {error}", { error: e.message }));
       },
     );
   };
   const onKey = (e: React.KeyboardEvent) => {
+    if (document.querySelector(".snd-menu")) return;
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.shiftKey) return e.preventDefault(), e.stopPropagation(), !unsure && setLaterOpen(true);
+    if ((e.key === "h" || e.key === "H") && (e.metaKey || e.ctrlKey) && e.shiftKey) return e.preventDefault(), e.stopPropagation(), setRemindOpen((x) => !x);
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) return e.preventDefault(), e.stopPropagation(), send();
     if (e.key === "Escape") return e.preventDefault(), e.stopPropagation(), close();
   };
@@ -174,6 +188,8 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
     if (!draft) return;
     const on = (e: KeyboardEvent) => {
       if (!panel.current?.contains(document.activeElement)) return;
+      // Send later's picker and the Remind me menu close themselves first.
+      if (document.querySelector(".snd-menu") || document.activeElement?.closest(".snd-picker")) return;
       if (e.key === "Escape" && !document.activeElement?.closest(".mc-field")) (e.preventDefault(), e.stopImmediatePropagation(), close());
     };
     window.addEventListener("keydown", on, true);
@@ -235,10 +251,15 @@ export function MailCompose({ sources, filtered, flash, onSent }: { sources: Inb
             <Button variant="primary" size="sm" kbd="⌘↵" disabled={posting || !draft.source} onClick={() => send()}>
               {posting ? tr("Sending…") : tr("Send")}
             </Button>
+            <IconButton size="sm" label={tr("Send later")} tip={tr("Send later · ⌘⇧↵")} disabled={posting || !draft.source} onClick={() => setLaterOpen(true)}>
+              <I.clock />
+            </IconButton>
+            <RemindControl value={remind} onChange={setRemind} open={remindOpen} setOpen={setRemindOpen} keyHint="⌘⇧H" />
             <span className="mc-note muted">{tr("Esc closes, the draft stays.")}</span>
           </>
         )}
       </footer>
+      {laterOpen && <TimePicker onPick={(r) => (setLaterOpen(false), r.at && send(false, r.at))} onClose={() => setLaterOpen(false)} />}
     </div>
   );
 }
