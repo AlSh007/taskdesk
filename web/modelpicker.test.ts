@@ -59,3 +59,27 @@ test('kindTags: only providers that share a kind get a number', () => {
   const a = kindTags([{ id: 'kiro', kind: 'acp', agent: 'kiro' }, { id: 'cursor', kind: 'acp', agent: 'cursor' }, { id: 'kiro-2', kind: 'acp', agent: 'kiro' }]);
   assert.deepEqual([a.get('kiro'), a.get('cursor'), a.get('kiro-2')], ['1', undefined, '2']);
 });
+
+test('show the named default once and keep it first on its provider tab', () => {
+  const providerModels = [
+    m('codex', '', 'GPT-5.5'),
+    m('codex', 'gpt-5.5-mini', 'GPT-5.5 mini'),
+    { ...m('codex', 'gpt-5.5', 'GPT-5.5'), isDefault: true },
+  ];
+  const rows = rowsFor({ ...base, models: providerModels, tab: 'codex', favs: [{ provider: 'codex', model: 'gpt-5.5-mini' }] });
+  assert.deepEqual(ids(rows), ['codex/gpt-5.5', 'codex/gpt-5.5-mini']);
+  assert.deepEqual(rows[0], { kind: 'model', provider: 'codex', id: 'gpt-5.5', label: 'GPT-5.5', isDefault: true });
+});
+
+test('Antigravity only offers model ids reported by the active account', () => {
+  const stale = { provider: 'antigravity', model: 'gemini-4-neon-medium' };
+  const input = {
+    ...base,
+    providers: [{ id: stale.provider, name: 'Antigravity', kind: 'antigravity' as const }],
+    models: [m(stale.provider, 'gemini-4-neon')],
+    favs: [stale],
+    current: stale,
+  };
+  assert.deepEqual(rowsFor({ ...input, tab: FAV }), []);
+  assert.deepEqual(rowsFor({ ...input, tab: stale.provider, q: stale.model }), []);
+});

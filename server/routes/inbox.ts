@@ -383,7 +383,7 @@ export function register(router: Router) {
       if (parts[2] === 'sources') {
         if (parts.length === 3 && method === 'POST') {
           const { source, created } = addSource(person, await readBody(req));
-          const studying = created && (await study(person, source));
+          const studying = created && autoOf(person).on && (await study(person, source));
           // Its first messages come in at once when the person added it (an agent's channel waits for the next run).
           if (created && by !== 'agent') void syncPerson(person, research);
           return json(res, 200, { source: readInbox(person).sources.find((s) => s.id === source.id) ?? source, created, studying });

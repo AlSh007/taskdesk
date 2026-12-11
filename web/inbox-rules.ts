@@ -102,7 +102,7 @@ export type SourceSync = {
 /** Drafts on their own: every new message from someone else gets its conversation's session, which researches it and
  *  writes a draft (or says what it needs), on a cheaper model than the person's tasks (Sonnet on Claude). */
 export type AutoDraft = { on: boolean; provider?: string; model?: string };
-export const AUTO_DEFAULT: AutoDraft = { on: true };
+export const AUTO_DEFAULT: AutoDraft = { on: false };
 
 /** `agent`: from before the sync in code (an agent task filled the Inbox); read nowhere any more. */
 export type InboxData = { agent?: string; sources: InboxSource[]; threads: InboxThread[]; auto?: AutoDraft; /** The person's sorting rules (Channels and style). */ rules?: string; /** The person's split inbox tabs (inboxsplits.ts); none: the defaults. */ splits?: import("./inboxsplits.ts").InboxSplit[] };

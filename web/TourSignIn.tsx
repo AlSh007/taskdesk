@@ -4,7 +4,7 @@ import { wsUrl } from './api.ts';
 import { TerminalPane, type TermSpec } from './Terminal.tsx';
 import { pasteCodeDelayMs, tourSignIn, type BrowserProvider } from './tourSignIn.ts';
 import { useT } from './i18n.ts';
-import { Button } from './ui.tsx';
+import { Button, Spinner } from './ui.tsx';
 import { buttonClass } from './ui/classes.ts';
 
 export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = true, cancel, onConnected, onRetry }: {
@@ -32,6 +32,8 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
   const onConnectedRef = useRef(onConnected);
   onConnectedRef.current = onConnected;
   const socket = useRef<WebSocket | null>(null);
+  const codeSent = useRef(false);
+  const confirming = provider === 'antigravity' && submitted;
 
   useEffect(() => {
     setLink(null);
@@ -39,6 +41,7 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
     setDisconnected(false);
     setCode('');
     setSubmitted(false);
+    codeSent.current = false;
     setShowPasteCode(false);
     setManual(false);
     if (!spec.id) return;
@@ -109,9 +112,11 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (provider === 'antigravity' && codeSent.current) return;
     const value = code.trim();
     if (!value || /[\u0000-\u0020\u007f]/.test(value) || socket.current?.readyState !== WebSocket.OPEN) return;
     socket.current.send(JSON.stringify({ type: 'input', data: value + '\r' }));
+    codeSent.current = true;
     setCode('');
     setSubmitted(true);
   };
@@ -131,6 +136,11 @@ export function TourSignIn({ provider, spec, tab, terminal, openAutomatically = 
         <div className="tm-actions">
           <p className="tm-note" role="alert">{tr('Sign-in didn’t finish. You can try again.')}</p>
           <Button size="sm" onClick={onRetry}>{tr('Try again')}</Button>
+        </div>
+      ) : confirming ? (
+        <div className="tm-actions">
+          <Spinner size="sm" label={tr('Checking authorization code…')} />
+          <p className="tm-note">{tr('Checking authorization code…')}</p>
         </div>
       ) : link ? (
         <>

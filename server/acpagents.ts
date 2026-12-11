@@ -311,6 +311,15 @@ export function modelCall(s: AcpSession, sessionId: string, model: string): AcpC
   return { method: 'session/set_model', params: { sessionId, modelId: model } };
 }
 
+/** Older Antigravity tasks stored the CLI's model-and-effort id. ACP exposes two choices. */
+export function antigravityModel(s: AcpSession, model: string) {
+  const match = /^(gemini-.+)-(low|medium|high|xhigh)$/.exec(model);
+  if (!match) return null;
+  const { models } = sessionModels(s);
+  if (models.some((m) => m.id === model) || !models.some((m) => m.id === match[1])) return null;
+  return { model: match[1], effort: match[2] };
+}
+
 /** A value the live option takes: a listed choice of a select, a boolean for a switch. */
 function takes(o: AcpConfigOption, v: unknown): v is string | boolean {
   if (o.type === 'boolean') return typeof v === 'boolean';
@@ -387,17 +396,17 @@ export const withInstructions = (instructions: string, message: string) => `<tas
 // ---- Options learned per agent and model (the picker shows them before a task runs) ----
 
 /** agent id → model id → its options (T3's learnedModelOptions): filled by the status probe and every turn. */
-export type Learned = Record<string, { models: { id: string; label: string }[]; current?: string; options: Record<string, OptionDescriptor[]> }>;
+export type Learned = Record<string, { models: { id: string; label: string }[]; current?: string; defaultModel?: string; options: Record<string, OptionDescriptor[]> }>;
 
 /** `learned` with what one session reported for `model` (its default model when ''); the model list when it has one. */
-export function learn(learned: Learned, agent: string, s: AcpSession, model: string, spec?: Pick<AcpAgentSpec, 'fullAccess' | 'fullAccessModes'>): Learned {
+export function learn(learned: Learned, agent: string, s: AcpSession, model: string, spec?: Pick<AcpAgentSpec, 'fullAccess' | 'fullAccessModes'>, fresh = false): Learned {
   const prev = learned[agent] ?? { models: [], options: {} };
   const { models, current } = sessionModels(s);
   const key = model || current || '';
   // The newest last; at most MAX_CHOICES models' options per agent (the oldest go).
   const { [key]: _, ...rest } = prev.options;
   const options = Object.fromEntries([...Object.entries(rest), [key, sessionOptions(s, spec)] as const].slice(-MAX_CHOICES));
-  return { ...learned, [agent]: { models: models.length ? models : prev.models, ...(current ?? prev.current ? { current: current ?? prev.current } : {}), options } };
+  return { ...learned, [agent]: { ...prev, models: models.length ? models : prev.models, ...(current ? { current } : {}), ...(fresh && current ? { defaultModel: current } : {}), options } };
 }
 
 /** The options learned for a model; '' is the agent's default model. A model no session reported yet shows the default

@@ -27,7 +27,7 @@ Every conversation has its own session (`thread.task`, a task with `channel: 'in
 
 - When a sync brings a new message from someone else, Taskdesk starts that conversation's session (or sends to it) at once: it researches the message (files, mail, calendar, earlier threads, with the person's connectors) and writes a draft, or says with `waits` what it needs from the person (`research` in `routes/inbox.ts`; the row shows "Researching" meanwhile). A decision also goes on a normal `ask_user` card in the session's chat (options, `multi`, `more`, the same card as in every task; the orchestrator never answers it, `tools.ts`); the thread's "The agent needs you" box then points to it. The card does not put the conversation into Needs you. Its reasoning is its chat, which the right pane shows.
 - Its prompt is `inboxThreadNote`: the thread, the rules for drafts and Send, the level, and that channel's style profile.
-- Automatic drafts: on by default, on a cheaper model (`draftModel`: Sonnet on Claude; on other providers a mini/flash/haiku-type model; OpenRouter's cheap open model). The person changes it in Channels and style ("Drafts on their own": on/off, provider and model; `POST /api/inbox/auto`, the person only). Off: a session starts only on "Draft it for me" (`POST /api/inbox/threads/:id/research`) or "Just open a chat" (`…/session`).
+- Automatic drafts: off for new inboxes, on a cheaper model (`draftModel`: Sonnet on Claude; on other providers a mini/flash/haiku-type model; OpenRouter's cheap open model). The person changes it in Channels and style ("Drafts on their own": on/off, provider and model; `POST /api/inbox/auto`, the person only). Off: a session starts only on "Draft it for me" (`POST /api/inbox/threads/:id/research`) or "Just open a chat" (`…/session`).
 - Level 0 (read only) channels get no automatic research.
 
 ## Threads
@@ -125,7 +125,7 @@ The reply box of a Slack conversation works like Slack's (`web/SlackCompose.tsx`
 
 People write differently in mail and in Slack, so every channel (channel + account) has its own **style profile**.
 
-- When a channel is added (`POST /api/inbox/sources`), Taskdesk starts a session of its own ("Writing style · …", on the draft model) to study the person's style there (`styleStudyPrompt`): read about 40 of the person's own sent messages in exactly that channel and account, then save a profile with the fixed sections of `STYLE_SECTIONS` (language, address, greeting and sign-off, length, tone, punctuation, phrases, never does, examples) with `POST /api/inbox/sources/:id/style {style, samples}` or `{error}`.
+- When automatic drafts are enabled and a channel is added (`POST /api/inbox/sources`), Taskdesk starts a session of its own ("Writing style · …", on the draft model) to study the person's style there (`styleStudyPrompt`): read about 40 of the person's own sent messages in exactly that channel and account, then save a profile with the fixed sections of `STYLE_SECTIONS` (language, address, greeting and sign-off, length, tone, punctuation, phrases, never does, examples) with `POST /api/inbox/sources/:id/style {style, samples}` or `{error}`.
 - "Study again" asks again; the person can edit the profile (Channels and style). An edit by the person is marked `by: person`.
 - Every draft for that channel follows its profile: it is in the prompt of each conversation's agent on every turn.
 

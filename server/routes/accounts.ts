@@ -8,7 +8,7 @@ import { serverAccountsHere } from '../privatelogin.ts';
 import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, readBody, route } from './router.ts';
 import { providerLimitedUntil, resumeLimited, resumeOnServerAccount } from '../runner.ts';
 import { agentSpec } from '../acpagents.ts';
-import { type Provider, type ProviderStatus, KINDS, accountOf as providerAccount, addProvider, allModels, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, removeProvider, updateProvider } from '../providers.ts';
+import { type Provider, type ProviderStatus, KINDS, accountOf as providerAccount, addProvider, allModels, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerEmail, providerStatus, refreshSignInModels, removeProvider, updateProvider } from '../providers.ts';
 import { forgetProbe, openAgent } from '../acpprobe.ts';
 import {
   reloginNow,
@@ -332,6 +332,7 @@ export function register(router: Router) {
           if (value.trim()) writeProviderKey(ctx.person, p.key, value);
           else deleteProviderKey(ctx.person, p.key);
           if (p.kind === 'acp' && p.agent) forgetProbe(p.agent);
+          if (p.kind === 'antigravity' || p.kind === 'codex') refreshSignInModels(p, ctx.person);
         } catch (e) {
           return json(res, 400, { error: (e as Error).message });
         }
@@ -382,7 +383,12 @@ export function register(router: Router) {
           const who = isMultiplayer() && ctx.person ? getPerson(ctx.person) : undefined;
           // Another Codex or Antigravity account (accountOf): the wrapper gives the terminal that account's folder.
           const account = who ? providerAccount(p) : undefined;
-          return json(res, 200, { terminalId: openAccountTerminal(ctx, { cwd: who ? personHome(who) : os.homedir(), command, ...(account ? { account } : {}) }) });
+          return json(res, 200, { terminalId: openAccountTerminal(ctx, {
+            cwd: who ? personHome(who) : os.homedir(),
+            command,
+            ...(account ? { account } : {}),
+            onExit: (code) => { if (code === 0) refreshSignInModels(p, ctx.person); },
+          }) });
         }
         if (parts[3] !== undefined) return json(res, 404, { error: 'Not found' });
         if (!editsProviders(ctx)) return json(res, 403, { error: PROVIDERS_ADMIN });

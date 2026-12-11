@@ -637,6 +637,7 @@ export const DE_APP: Record<string, string> = {
   "Only {name} can open a terminal of this task.": "Nur {name} kann ein Terminal dieser Aufgabe öffnen.",
   "Only {name} can open this task in Claude Code.": "Nur {name} kann diese Aufgabe in Claude Code öffnen.",
   "Only {name} can use the browser of this task.": "Nur {name} kann den Browser dieser Aufgabe nutzen.",
+  "Default": "Standard",
   "Default model": "Standardmodell",
   "Page": "Seite",
   'All keys': 'Alle Tasten',

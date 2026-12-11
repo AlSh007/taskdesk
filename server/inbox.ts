@@ -34,10 +34,10 @@ export function readInbox(person: string | null): InboxData {
   const k = key(person);
   const hit = cache.get(k);
   if (hit) return hit;
-  let data: InboxData = { sources: [], threads: [] };
+  let data: InboxData = { sources: [], threads: [], auto: { ...AUTO_DEFAULT } };
   try {
     const raw = JSON.parse(fs.readFileSync(fileOf(person), 'utf8')) as Partial<InboxData>;
-    data = { agent: typeof raw.agent === 'string' ? raw.agent : undefined, ...(typeof raw.rules === 'string' && raw.rules.trim() ? { rules: raw.rules } : {}), sources: Array.isArray(raw.sources) ? raw.sources : [], threads: Array.isArray(raw.threads) ? raw.threads : [], ...(raw.auto && typeof raw.auto === 'object' ? { auto: raw.auto } : {}), ...(Array.isArray(raw.splits) && raw.splits.length ? { splits: raw.splits } : {}) };
+    data = { agent: typeof raw.agent === 'string' ? raw.agent : undefined, ...(typeof raw.rules === 'string' && raw.rules.trim() ? { rules: raw.rules } : {}), sources: Array.isArray(raw.sources) ? raw.sources : [], threads: Array.isArray(raw.threads) ? raw.threads : [], auto: raw.auto && typeof raw.auto === 'object' ? raw.auto : { on: true }, ...(Array.isArray(raw.splits) && raw.splits.length ? { splits: raw.splits } : {}) };
   } catch (e) {
     // Only a missing file starts empty; a file that does not read must not be overwritten by the next save.
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`The inbox file does not read: ${(e as Error).message}`);
@@ -83,7 +83,7 @@ export function retireAgent(person: string | null): string | null {
 
 // ---- Drafts ----
 
-/** Drafts on their own (on by default) and the model they run on. */
+/** Drafts on their own (opt-in for new inboxes) and the model they run on. */
 export function autoOf(person: string | null): AutoDraft {
   return { ...AUTO_DEFAULT, ...(readInbox(person).auto ?? {}) };
 }

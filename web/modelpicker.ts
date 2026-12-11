@@ -7,7 +7,7 @@ export const FAV = '★';
 export type Fav = { provider: string; model: string };
 export const favKey = (f: Fav) => `${f.provider}\u0000${f.model}`;
 
-export type PickRow = { kind: 'model'; provider: string; id: string; label: string; typed?: boolean } | { kind: 'more'; provider: string; open: boolean };
+export type PickRow = { kind: 'model'; provider: string; id: string; label: string; isDefault?: boolean; typed?: boolean } | { kind: 'more'; provider: string; open: boolean };
 
 /** Rows of a provider tab before "Show more" (T3 folds legacy models; we fold the long tail of big lists). */
 export const SHOWN = 8;
@@ -69,8 +69,11 @@ export function rowsFor(o: {
   const ids = new Set(o.providers.map((p) => p.id));
   const order = new Map(o.providers.map((p, i) => [p.id, i]));
   const isFav = (m: { provider: string; id: string }) => o.favs.some((f) => f.provider === m.provider && f.model === m.id);
-  const models = o.models.filter((m) => ids.has(m.provider));
-  const row = (m: Model): PickRow => ({ kind: 'model', provider: m.provider, id: m.id, label: m.label || m.id });
+  const defaults = new Set(o.models.filter((m) => m.isDefault && m.id).map((m) => m.provider));
+  const allModels = o.models.filter((m) => ids.has(m.provider));
+  const models = allModels.filter((m) => m.id || !defaults.has(m.provider));
+  const isAntigravity = (id: string) => o.providers.find((p) => p.id === id)?.kind === 'antigravity';
+  const row = (m: Model): PickRow => ({ kind: 'model', provider: m.provider, id: m.id, label: m.label || m.id, ...(m.isDefault || (!m.id && defaults.has(m.provider)) ? { isDefault: true } : {}) });
   const needle = o.q.trim().toLowerCase();
   if (needle) {
     const words = needle.split(/\s+/);
@@ -86,21 +89,21 @@ export function rowsFor(o: {
     const target = o.tab !== FAV && o.tab !== 'claude' ? o.tab : o.current.provider !== 'claude' && ids.has(o.current.provider) ? o.current.provider : undefined;
     const raw = o.q.trim();
     const typed: PickRow[] =
-      target && /^[\w.:/@-]+$/.test(raw) && !models.some((m) => m.provider === target && m.id === raw) && o.providers.find((p) => p.id === target)?.kind !== 'claude'
+      target && !isAntigravity(target) && /^[\w.:/@-]+$/.test(raw) && !models.some((m) => m.provider === target && m.id === raw) && o.providers.find((p) => p.id === target)?.kind !== 'claude'
         ? [{ kind: 'model', provider: target, id: raw, label: `Use “${raw}”`, typed: true }] // i18n-ignore: an id
         : [];
     return [...auto, ...hits, ...typed];
   }
   if (o.tab === FAV) {
     const favRows = o.favs
-      .filter((f) => ids.has(f.provider))
-      .map((f, i) => ({ f, i, m: models.find((m) => m.provider === f.provider && m.id === f.model) }))
-      .sort((a, b) => (order.get(a.f.provider) ?? 0) - (order.get(b.f.provider) ?? 0) || (a.m ? models.indexOf(a.m) : 1e6 + a.i) - (b.m ? models.indexOf(b.m) : 1e6 + b.i))
+      .filter((f) => ids.has(f.provider) && (!isAntigravity(f.provider) || allModels.some((m) => m.provider === f.provider && m.id === f.model)))
+      .map((f, i) => ({ f, i, m: allModels.find((m) => m.provider === f.provider && m.id === f.model) }))
+      .sort((a, b) => (order.get(a.f.provider) ?? 0) - (order.get(b.f.provider) ?? 0) || (a.m ? allModels.indexOf(a.m) : 1e6 + a.i) - (b.m ? allModels.indexOf(b.m) : 1e6 + b.i))
       .map(({ f, m }): PickRow => (m ? row(m) : { kind: 'model', provider: f.provider, id: f.model, label: f.model }));
     return [...(o.auto ? [AUTO_ROW] : []), ...favRows];
   }
   const mine = models.filter((m) => m.provider === o.tab);
-  const sorted = [...mine.filter(isFav), ...mine.filter((m) => !isFav(m))];
+  const sorted = [...mine.filter((m) => m.isDefault), ...mine.filter((m) => !m.isDefault && isFav(m)), ...mine.filter((m) => !m.isDefault && !isFav(m))];
   if (sorted.length <= SHOWN + 1) return sorted.map(row);
   // The current model stays visible when folded.
   const open = o.open.has(o.tab) || sorted.findIndex((m) => m.provider === o.current.provider && m.id === o.current.model) >= SHOWN;

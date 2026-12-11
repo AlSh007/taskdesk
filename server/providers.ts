@@ -19,14 +19,15 @@ import { cleanEnv } from './env.ts';
 import { caps, isServer } from './mode.ts';
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { ACCOUNT_ID, runAs, wrapperHasAccounts, wrapperHasAgentKeys } from './runas.ts';
-import { AGY_SYSTEM, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, googleUsage, isGoogleModel, parseModels, parseUsage, type UsageWindow } from './antigravity.ts';
+import { Acp, AGY_SYSTEM, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, googleUsage, isGoogleModel, parseModels, parseUsage, rejectPermission, type UsageWindow } from './antigravity.ts';
 import { readProviderKey } from './tokenstore.ts';
 import { deleteSecret, getSecret, setSecret } from '../kit/lib/secrets.mjs';
 import { accountLoginCommand, activeAccount, accountOf as claudeAccountOf, claudeConfigured } from './accounts.ts';
 import { agentEnvOf, agentKeyNames, agentStoreKey, loginMethodsOf, type LoginMethod, type MethodCommands } from './loginmethods.ts';
 import { tierModels, type TierModel } from './fallback.ts';
+import { openModel } from './openmodels.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
-import { AGENTS, agentSpec, learnedOptions, type AcpAgentSpec } from './acpagents.ts';
+import { AGENTS, agentSpec, learnedOptions, sessionModels, sessionOptions, type AcpSession, type AcpAgentSpec } from './acpagents.ts';
 import { acpBin, acpLoginCommand, authMethodsOf, learnedAll, mayProbe, notInstalled, probe } from './acpprobe.ts';
 
 import { ENGINES, can, type Engine, type EngineCaps } from './engines.ts';
@@ -50,7 +51,7 @@ export type Provider = {
   agent?: string;
 };
 /** `options`: what the model lets the person set besides itself (reasoning, speed, …; web/modeloptions.ts). */
-export type Model = { provider: string; id: string; label: string; options?: OptionDescriptor[] };
+export type Model = { provider: string; id: string; label: string; isDefault?: boolean; options?: OptionDescriptor[] };
 /** `usage`: the plan's limits where the provider reports them (Antigravity, Codex, OpenRouter resetting key cap).
  * `limitedUntil`: when the provider itself hit a runtime limit and is skipped until (ms; fallback.ts `LimitBook`). */
 export type ProviderStatus = Provider & {
@@ -686,11 +687,11 @@ type CodexListed = TierModel & { supportedReasoningEfforts?: unknown; defaultRea
 
 /** Codex's own model list (`model/list`, as the person): ids with their description, the default, and what each model
  *  lets the person set (reasoning levels, service tiers; codexOptions). Empty when it does not answer. */
-async function codexModelList(person: string | null | undefined): Promise<CodexListed[]> {
-  const bin = codexBin();
+async function codexModelList(person: string | null | undefined, account?: string): Promise<CodexListed[]> {
+  const bin = codexCli();
   if (!bin) return [];
   type Raw = { id?: unknown; displayName?: unknown; description?: unknown; isDefault?: unknown; hidden?: unknown; supportedReasoningEfforts?: unknown; defaultReasoningEffort?: unknown; serviceTiers?: unknown; additionalSpeedTiers?: unknown };
-  const raw = (await codexRpc(bin, person, 'model/list', 8_000)) as { data?: Raw[] } | null | undefined;
+  const raw = (await codexRpc(bin, person, 'model/list', 8_000, account)) as { data?: Raw[] } | null | undefined;
   return (raw?.data ?? [])
     .filter((m) => typeof m.id === 'string' && m.hidden !== true)
     .map((m) => ({
@@ -726,10 +727,9 @@ export async function tierModelsFor(p: Provider, person: string | null | undefin
   const hit = tierCache.get(key);
   if (hit && Date.now() - hit.at < 30 * 60_000) return hit.tiers;
   let list: TierModel[] = [];
-  if (p.kind === 'codex') list = await codexModelList(person);
+  if (p.kind === 'codex') list = await codexModelList(person, accountOf(p));
   else if (p.kind === 'antigravity') {
-    if (!agyModels.get(person ?? '')?.length) await providerStatus(p, person).catch(() => null);
-    list = googleModels(agyModels.get(person ?? '') ?? []);
+    list = (await agyCatalog(p, person)).models;
   } else list = p.models.filter(Boolean).map((id) => ({ id }));
   const tiers = tierModels(p.kind, list);
   if (list.length) tierCache.set(key, { at: Date.now(), tiers });
@@ -758,8 +758,53 @@ export function parseOpenRouterUsage(data: { limit?: number | null; limit_remain
 
 // ---- Antigravity CLI (antigravity.ts) ----
 
-/** The models each person's agy offered at the last status check (their Google plan decides: Neon or not). */
-export const agyModels = new Map<string, { id: string; label: string }[]>();
+/** The model list from the same ACP entry point that runs tasks, scoped to this sign-in. */
+type AgyCatalog = ReturnType<typeof sessionModels> & { options?: OptionDescriptor[] };
+const agyCatalogs = new Map<string, { at: number; result: Promise<AgyCatalog> }>();
+const scopedModelKey = (p: Provider, person?: string | null) => `${p.id}\0${person ?? ''}`;
+function agyCatalog(p: Provider, person?: string | null) {
+  const key = scopedModelKey(p, person);
+  const cached = agyCatalogs.get(key);
+  if (cached && Date.now() - cached.at < MODELS_CACHE_MS) return cached.result;
+  const result = probeAgyCatalog(p, person);
+  agyCatalogs.set(key, { at: Date.now(), result });
+  void result.then(({ models }) => {
+    if (!models.length && agyCatalogs.get(key)?.result === result) agyCatalogs.delete(key);
+  });
+  return result;
+}
+
+async function probeAgyCatalog(p: Provider, person?: string | null): Promise<AgyCatalog> {
+  const bin = agyBin();
+  const who = person ? getPerson(person) : undefined;
+  const account = accountOf(p);
+  if (!bin || accountProblem(p) || (perPerson() && !who)) return { models: [], current: null };
+  const secrets = agentKeyEnv(p, person);
+  const cwd = who && perPerson() ? path.join(process.env.TASKDESK_PEOPLE_HOME ?? '/home', who.linuxUser) : os.homedir();
+  try {
+    const child = who && perPerson()
+      ? runAs(who, 'agy', ['acp'], { cwd, secrets, account })
+      : spawn(bin, ['acp'], { cwd, env: { ...cleanEnv(), ...secrets }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const acp = new Acp(child, () => {}, (method, params) => method === 'session/request_permission' ? rejectPermission(params) : null, 'Antigravity');
+    const timer = setTimeout(() => child.kill('SIGTERM'), 10_000);
+    try {
+      await acp.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const session = await acp.request<AcpSession>('session/new', { cwd, mcpServers: [] });
+      const { models, current } = sessionModels(session);
+      return {
+        models: googleModels(models),
+        current: current && isGoogleModel(current) ? current : null,
+        options: sessionOptions(session).filter((option) => option.type === 'select' && option.role === 'reasoning'),
+      };
+    } finally {
+      clearTimeout(timer);
+      child.stdin?.end();
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    }
+  } catch {
+    return { models: [], current: null };
+  }
+}
 
 /** Runs a short agy command as the person (multiplayer: through the run-as wrapper, mode agy; else this user). */
 export function agyRun(args: string[], person: string | null | undefined, timeout = 20_000, env?: Record<string, string>, account?: string): Promise<{ ok: boolean; out: string }> {
@@ -927,19 +972,20 @@ const LABELS: Record<string, string> = { opus: 'Opus 5.5', sonnet: 'Sonnet 5.5',
 /** The models a provider offers: its favourites first, then what its API lists (local models, OpenRouter's tool models).
  *  An ACP agent's are what `person`'s own sessions reported (acpprobe.ts keeps them per person). */
 export async function providerModels(p: Provider, person?: string | null): Promise<Model[]> {
-  const cacheKey = p.kind === 'acp' ? `${p.id}\0${person ?? ''}` : p.id;
+  const cacheKey = ['acp', 'antigravity', 'codex'].includes(p.kind) ? scopedModelKey(p, person) : p.id;
   const hit = modelCache.get(cacheKey);
   if (hit && Date.now() - hit.at < MODELS_CACHE_MS) return hit.models;
   const ids = [...p.models];
   if (DEMO && p.kind === 'ollama' && !ids.length) ids.push('qwen3-coder:30b', 'gpt-oss:20b', 'llama3.2:3b');
   if (DEMO && p.kind === 'lmstudio' && !ids.length) ids.push('qwen3-coder-30b', 'gpt-oss-20b');
+  let agyList: AgyCatalog | undefined;
   try {
     if (p.kind === 'acp') {
       // What the person's sessions of the agent reported (the status probe, every turn): acpprobe.ts keeps them.
       ids.push(...acpModelsOf(p, person).map((m) => m.id));
     } else if (p.kind === 'antigravity') {
-      // What the people's own agy listed at their last status check (the ids are the same for everyone; a plan adds some).
-      for (const list of agyModels.values()) ids.push(...list.map((m) => m.id));
+      agyList = DEMO ? undefined : await agyCatalog(p, person);
+      if (agyList) ids.splice(0, ids.length, ...agyList.models.map((m) => m.id));
     } else if (p.kind === 'ollama') {
       const j = (await getJson(`${p.baseUrl}/api/tags`)) as { models?: { name: string }[] };
       ids.push(...(j.models ?? []).map((m) => m.name));
@@ -958,36 +1004,42 @@ export async function providerModels(p: Provider, person?: string | null): Promi
   // Demo: a sample of what Codex lists (no CLI behind it).
   if (p.kind === 'codex' && DEMO)
     codexListed = [
-      { id: 'gpt-5.5', label: 'GPT-5.5', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'medium', serviceTiers: ['fast'] },
+      { id: 'gpt-5.5', label: 'GPT-5.5', isDefault: true, supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'], defaultReasoningEffort: 'medium', serviceTiers: ['fast'] },
       { id: 'gpt-5.5-mini', label: 'GPT-5.5 mini', supportedReasoningEfforts: ['minimal', 'low', 'medium', 'high'], defaultReasoningEffort: 'medium' },
     ] as CodexListed[];
   if (p.kind === 'codex' && DEMO) ids.push(...codexListed.map((m) => m.id));
   if (p.kind === 'codex' && !DEMO) {
-    const who = codexLister();
-    if (who !== undefined) codexListed = await codexModelList(who).catch(() => []);
-    // The lister's Codex gave nothing (not signed in, or no answer in time): the asking person's own Codex.
-    if (!codexListed.length && person !== undefined && person !== who) codexListed = await codexModelList(person).catch(() => []);
+    const who = person === undefined ? codexLister() : person;
+    if (who !== undefined) codexListed = await codexModelList(who, accountOf(p)).catch(() => []);
     ids.push(...codexListed.map((m) => m.id));
   }
-  if (p.kind === 'antigravity') ids.splice(0, ids.length, ...ids.filter(isGoogleModel));
-  const agyLabel = (id: string) => [...agyModels.values()].flat().find((m) => m.id === id)?.label;
+  if (p.kind === 'antigravity' && ids.length) ids.splice(0, ids.length, ...ids.filter(isGoogleModel));
+  const agentDefault = p.kind === 'acp' ? learnedAll(person)[p.agent ?? '']?.defaultModel : undefined;
+  const cliDefault = codexListed.find((m) => m.isDefault)?.id ?? agyList?.current ?? agentDefault;
+  if (p.kind === 'antigravity' && cliDefault) ids.unshift('');
+  const configured = ids.includes(p.models[0]) ? p.models[0] : undefined;
+  const defaultId = p.kind === 'claude' ? 'opus' : p.kind === 'openrouter' ? openModel('best') : configured || cliDefault || ids[0];
+  const agyLabel = (id: string) => agyList?.models.find((m) => m.id === id)?.label;
   const optionsOf = (id: string): OptionDescriptor[] | undefined => {
     if (p.kind === 'claude') return claudeOptions(id);
+    if (p.kind === 'antigravity' && id === agyList?.current) return agyList.options;
     if (p.kind === 'acp') return DEMO ? demoAcpOptions(id) : learnedOptions(learnedAll(person), p.agent ?? '', id);
     const listed = codexListed.find((m) => id ? m.id === id : m.isDefault);
     return listed ? codexOptions(listed) : undefined;
   };
+  if (defaultId && p.kind === 'openrouter' && !ids.includes(defaultId)) ids.unshift(defaultId);
   if (p.kind === 'codex' && codexListed.some(m => m.isDefault)) ids.unshift('');
   const models = [...new Set(ids)].map((id): Model => {
-    const listed = codexListed.find((m) => m.id === id);
-    const options = optionsOf(id);
-    const acpLabel = p.kind === 'acp' ? acpModelsOf(p, person).find((m) => m.id === id)?.label : undefined;
-    return { provider: p.id, id, label: LABELS[id] ?? (p.kind === 'antigravity' ? agyLabel(id) : undefined) ?? acpLabel ?? listed?.label ?? (p.kind === 'openrouter' ? id : short(id)), ...(options?.length ? { options } : {}) };
+    const resolved = id || cliDefault || '';
+    const listed = codexListed.find((m) => m.id === resolved);
+    const options = optionsOf(resolved);
+    const acpLabel = p.kind === 'acp' ? acpModelsOf(p, person).find((m) => m.id === resolved)?.label : undefined;
+    return { provider: p.id, id, ...(id === defaultId && id ? { isDefault: true } : {}), label: LABELS[resolved] ?? (p.kind === 'antigravity' ? agyLabel(resolved) : undefined) ?? acpLabel ?? listed?.label ?? (p.kind === 'openrouter' ? resolved : short(resolved)), ...(options?.length ? { options } : {}) };
   });
   // A Codex list that did not answer is kept for 30 s only (MODELS_EMPTY_MS): with the usual 5 minutes, one slow start of
   // Codex left every picker with only "Default model" for that long.
-  const emptyCodex = p.kind === 'codex' && !DEMO && !codexListed.length;
-  modelCache.set(cacheKey, { at: emptyCodex ? Date.now() - (MODELS_CACHE_MS - MODELS_EMPTY_MS) : Date.now(), models });
+  const emptyList = !DEMO && ((p.kind === 'codex' && !codexListed.length) || (p.kind === 'antigravity' && !models.length));
+  modelCache.set(cacheKey, { at: emptyList ? Date.now() - (MODELS_CACHE_MS - MODELS_EMPTY_MS) : Date.now(), models });
   return models;
 }
 
@@ -1021,6 +1073,12 @@ function acpModelsOf(p: Provider, person: string | null | undefined): { id: stri
 const dropModels = (id: string) => {
   for (const k of modelCache.keys()) if (k === id || k.startsWith(`${id}\0`)) modelCache.delete(k);
 };
+
+export function refreshSignInModels(p: Provider, person?: string | null) {
+  modelCache.delete(scopedModelKey(p, person));
+  agyCatalogs.delete(scopedModelKey(p, person));
+  tierCache.delete(`${person ?? ''}\0${p.id}`);
+}
 
 /** An ACP provider's status: installed, signed in (its own check, else one short session), its models. */
 async function acpStatus(p: Provider, spec: AcpAgentSpec, base: Omit<ProviderStatus, 'ready' | 'status'>, person: string | null | undefined): Promise<ProviderStatus> {
@@ -1172,11 +1230,10 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
     // Only Google's models: Claude runs through Taskdesk's own Claude accounts (googleModels).
     const models = googleModels(parseModels(r.out));
     if (r.ok && models.length) {
-      agyModels.set(person ?? '', models);
-      modelCache.delete(p.id);
       const usage = u.ok ? googleUsage(parseUsage(u.out)) : [];
-      return { ...base, email: key ? undefined : await googleAccountEmail(person, account), ready: true, status: `Signed in · ${models.length} model${models.length === 1 ? '' : 's'}${models.some((m) => /neon/i.test(m.id)) ? ' · Gemini 4 Neon' : ''}`, loginCommand: login, ...(usage.length ? { usage } : {}) };
+      return { ...base, email: key ? undefined : await googleAccountEmail(person, account), ready: true, status: 'Signed in with Google', loginCommand: login, ...(usage.length ? { usage } : {}) };
     }
+    refreshSignInModels(p, person);
     return { ...base, ready: false, status: NOT_SIGNED_IN.test(r.out) || !r.ok ? 'Not signed in: sign in with your Google account' : r.out.split('\n')[0].slice(0, 160), loginCommand: login };
   }
   // Local servers and custom endpoints: is the server up?

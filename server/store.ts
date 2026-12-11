@@ -170,8 +170,9 @@ export type Task = {
   freshCards?: FreshRun | null;
   /** Fresh runs happened since the task's own session last ran: its next turn gets what they did (since this time). */
   freshSince?: number | null;
-  /** A card waits for the person (a question, a split or merge proposal, a Mac command): the task shows in Needs input,
-   *  also while its agent still works. Kept by addEvent/patchEvent (syncAsking). */
+  /** A card waits for the person (a question, a Mac command): the task shows in Needs input, also while its agent still
+   *  works. A suggestion of Taskdesk (merge, split, bug report, …) counts only while the agent does not work, so a working
+   *  task stays in Working (waitsOnCard). Kept by addEvent/patchEvent (syncAsking) and updateTask. */
   asking?: boolean;
   /** The label of the open approval card (a passkey OK, approval.ts): the lists show "Passkey". Kept by syncAsking. */
   approval?: string | null;
@@ -601,6 +602,8 @@ export function updateTask(id: string, patch: Partial<Task>): Task | undefined {
   if ('pending' in patch && result(patch.pending) && !result(task.pending) && task.remindAt && task.remindAt > now && !('remindAt' in patch)) patch = { ...patch, remindAt: null };
   if (Array.isArray(patch.commands) && patch.commands.length) patch = { ...patch, commands: intern(patch.commands) };
   Object.assign(task, patch, { updatedAt: now });
+  // The agent starts or stops: an open suggestion card no longer (or again) counts for Needs input (waitsOnCard).
+  if (('busy' in patch || 'status' in patch) && !('asking' in patch) && task.status !== 'archived') task.asking = waitsOnCard(id, agentWorks(task));
   if (viewOf(task, now) !== viewBefore) task.viewAt = now;
   // The Now line belongs to a turn: gone when the agent stops.
   if (patch.busy === false && task.now) task.now = null;
@@ -951,6 +954,17 @@ function syncNow(taskId: string, ev: Extract<ChatEvent, { kind: 'tool' }>) {
 /** Whether a card of the task waits for the person: not answered, not closed, not still with the orchestrator. */
 export const hasOpenCard = (taskId: string) => askEvents(taskId).some((e) => e.kind === 'ask' && !e.answered && !e.closed && !e.deciding);
 
+/** A card Taskdesk itself suggests (a merge, split or move, a bug report, a budget, a security or dictation step),
+ *  not one that holds the agent: a Mac command card (`mac`) waits for the person like a question. */
+export const isSuggestion = (e: { proposal?: Proposal }) => !!e.proposal && e.proposal.kind !== 'mac';
+
+/** Whether the task waits on a card of the person (Task.asking): a question card always; a suggestion only once its
+ *  agent stopped, so a task whose agent still works stays in Working with "Taskdesk suggests" below its chat. */
+export function waitsOnCard(taskId: string, working: boolean): boolean {
+  return askEvents(taskId).some((e) => e.kind === 'ask' && !e.answered && !e.closed && !e.deciding && (!working || !isSuggestion(e)));
+}
+const agentWorks = (t: Task) => t.busy || t.status === 'working';
+
 /** The recent sign-in cards (ask_user `browser`, open or not) of one person's tasks (null: every task, single-user), all
  *  tasks: the sensitive-site wipe keeps an open one's site for 2 h from the first card for it (sensitive.ts
  *  `cardHolds`). Only tasks changed in the last `since` ms can have a card that counts. */
@@ -970,7 +984,7 @@ export function openSignInCards(person: string | null, since = 4 * 60 * 60_000):
 export function syncAsking(taskId: string) {
   const task = getTask(taskId);
   if (!task) return;
-  const asking = hasOpenCard(taskId);
+  const asking = waitsOnCard(taskId, agentWorks(task));
   const approval = asking ? openApproval(storedEvents(taskId)) : null;
   const back = asking && !task.asking && !!task.remindAt && task.remindAt > Date.now();
   if (!!task.asking !== asking || (task.approval ?? null) !== approval) updateTask(taskId, { asking, approval, ...(back ? { remindAt: null } : {}) });

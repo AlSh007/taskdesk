@@ -262,13 +262,14 @@ export function ModelPicker({
                   </Btn>
                 );
               const num = ++n;
-              const sel = r.provider === current.provider && r.id === current.model;
+              const sel = r.provider === current.provider && (r.id === current.model || (!current.model && r.isDefault));
               const fav = favs.some((f) => f.provider === r.provider && f.model === r.id);
               return (
                 <div key={`${r.typed ? 't' : ''}${r.provider}/${r.id}`} className={`mp-row${i === active ? ' on' : ''}`} role="option" aria-selected={sel}
                   onMouseEnter={() => setActive(i)} onClick={() => pick(r)}>
                   <span className="mp-row-icon">{r.provider === 'auto' ? <I.repeat /> : <Logo kind={kindOf(r.provider)} size={16} />}</span>
                   <span className="mp-row-name" title={r.label}>{r.provider === 'auto' ? tr(r.label) : r.label}</span>
+                  {r.isDefault && <span className="mp-row-sub">{tr('Default')}</span>}
                   {sel && <span className="mp-row-check"><I.check /></span>}
                   {(q || tab === FAV) && r.provider !== 'auto' && !r.typed && <span className="mp-row-sub">{name(r.provider)}</span>}
                   <span className="mp-row-end">

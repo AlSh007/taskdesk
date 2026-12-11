@@ -93,9 +93,9 @@ function load(person: string | null | undefined): Learned {
 /** What `person` knows of every agent (their picker's models and options). */
 export const learnedAll = (person: string | null | undefined): Learned => load(person);
 /** Keeps what one session of `agent` reported for `model` ('' = its default), in the person's own file. */
-export function remember(spec: AcpAgentSpec, s: AcpSession, model: string, person: string | null | undefined) {
+export function remember(spec: AcpAgentSpec, s: AcpSession, model: string, person: string | null | undefined, fresh = false) {
   const k = fileKey(person);
-  const next = learn(load(person), spec.id, s, model, spec);
+  const next = learn(load(person), spec.id, s, model, spec, fresh);
   learned.set(k, next);
   try {
     fs.mkdirSync(LEARNED_DIR, { recursive: true, mode: 0o700 });
@@ -176,7 +176,7 @@ export async function probe(spec: AcpAgentSpec, person: string | null | undefine
     auths.set(`${spec.id}\0${person ?? ''}`, acpAuthMethods(init));
     const cwd = perPerson() && person ? homeOf(getPerson(person)?.linuxUser ?? '') : os.homedir();
     const s = await acp.request<AcpSession>('session/new', { cwd, mcpServers: [] });
-    remember(spec, s, '', person);
+    remember(spec, s, '', person, true);
     if (s.sessionId) await Promise.race([acp.request('session/close', { sessionId: s.sessionId }).catch(() => null), new Promise((res) => setTimeout(res, 2000))]);
     r = { ok: true, models: learnedModels(spec.id, person) };
   } catch (e) {

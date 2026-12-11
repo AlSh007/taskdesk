@@ -37,7 +37,10 @@ test('a channel needs a kind and an account; the same one twice is one channel',
   assert.equal(r.body.created, true);
   assert.equal(r.body.source.channel, 'email');
   assert.equal(r.body.source.level, 1);
-  assert.equal(r.body.studying, true, 'a session of its own studies the style');
+  assert.equal(r.body.studying, false);
+  assert.equal(inbox.autoOf(null).on, false);
+  assert.equal(listTasks().filter((t) => t.channel === 'inbox').length, 0);
+  await api('POST', `/api/inbox/sources/${r.body.source.id}/study`, {});
   const studyTask = listTasks().find((t) => t.channel === 'inbox' && t.title.startsWith('Writing style'));
   assert.ok(studyTask, 'the study runs in an Inbox session, out of the task lists');
   assert.equal(studyTask!.model, 'sonnet', 'on the cheaper model');

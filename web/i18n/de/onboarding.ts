@@ -154,6 +154,7 @@ export const DE_ONBOARDING: Record<string, string> = {
   "Sign in with Google, then paste the code here.": "Melde dich bei Google an und füge den Code hier ein.",
   "Code from the sign-in page": "Code von der Anmeldeseite",
   "Send again": "Erneut senden",
+  "Checking authorization code…": "Autorisierungscode wird geprüft…",
   "Confirm code": "Code bestätigen",
   "Getting your sign-in link…": "Anmeldelink wird geholt…",
   "Setup checklist": "Einrichtungs-Checkliste",

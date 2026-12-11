@@ -265,9 +265,6 @@ function SplitTabs(p: {
   editing: boolean;
   onEdit: () => void;
   onSearch: () => void;
-  /** The channel the list is filtered to (⌘K), shown as a chip that goes back to every channel. */
-  only?: InboxSource;
-  onAll: () => void;
 }) {
   const tr = useT();
   return (
@@ -297,13 +294,6 @@ function SplitTabs(p: {
           <I.pencil />
         </IconButton>
       </span>
-      {p.only && (
-        <span className="ib-only">
-          <Chip on onClick={p.onAll}>
-            <SrcBadge s={p.only} small /> {p.only.label || p.only.account} ×
-          </Chip>
-        </span>
-      )}
     </div>
   );
 }
@@ -944,12 +934,10 @@ export function InboxList(props: {
           editing={editSplits}
           onEdit={() => setEditSplits(!editSplits)}
           onSearch={openSearch}
-          only={src ? byId.get(src) : undefined}
-          onAll={() => setSource(null)}
         />
       )}
       {view === "inbox" && !searching && editSplits && <SplitEditor splits={splits} save={saveSplits} onClose={() => setEditSplits(false)} onSearch={openSearch} />}
-      {view !== "channels" && view !== "inbox" && !searching && sources.length > 1 && (
+      {view !== "channels" && !searching && sources.length > 1 && (
         <div className="ib-filter">
           <Chip on={!src} onClick={() => setSource(null)}>
             {tr("All")}
@@ -1089,7 +1077,7 @@ function DraftSettings({ auto, flash }: { auto?: InboxAuto; flash: Flash }) {
   useEffect(() => {
     if (open && !providers.length) api.providers().then((r) => setProviders(r.providers), () => {});
   }, [open, providers.length]);
-  const on = auto?.on !== false;
+  const on = auto?.on === true;
   const r = auto?.resolved;
   const prov = providers.find((p) => p.id === (auto?.provider ?? r?.provider));
   const set = (f: { on?: boolean; provider?: string; model?: string }) => {
@@ -1230,7 +1218,7 @@ function Channels({ sources, auto, rules, flash }: { sources: InboxSource[]; aut
   return (
     <div className="ib-channels">
       <p className="muted ib-lead">
-        {tr("Each channel has its own writing style: people write differently in mail and in Slack. When a channel is added, the agent reads your own sent messages there and writes a profile; every draft for that channel follows it. Read it, change it, or let the agent study again.")}
+        {tr("Each channel has its own writing style: people write differently in mail and in Slack. With automatic drafts on, adding a channel makes the agent read your own sent messages there and write a profile; every draft for that channel follows it. Read it, change it, or let the agent study again.")}
       </p>
       <Notice tone="info" as="p" className="pa-note">
         <b>{tr("Your own accounts.")}</b> {tn("Here agents read your mail and Slack and write drafts for you. The personal assistant's own channels, where you write with it (WhatsApp, Telegram, Slack, Discord, Email), are in {link}.", { link: <a href="#/settings/whatsapp">{tr("Settings › Personal assistant")}</a> })}
