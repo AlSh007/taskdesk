@@ -205,7 +205,10 @@ async function giveBack(person: string | null, item: OutItem, error?: string) {
   const t = findThread(person, item.thread);
   if (!t) return;
   const fields: Record<string, unknown> = {};
-  if (item.body.mode !== 'forward' && item.body.text?.trim() && t.draft?.state !== 'sending') fields.draft = item.body.text;
+  // A failed send: a newer draft (the person's or an agent's, written while it waited) stays; the failed text is in the
+  // outbox's failed list.
+  const newer = !!error && !!t.draft && t.draft.state === 'ready' && t.draft.text !== item.body.text;
+  if (item.body.mode !== 'forward' && item.body.text?.trim() && t.draft?.state !== 'sending' && !newer) fields.draft = item.body.text;
   if (!item.undo && t.state === 'done' && !error) fields.state = item.before?.state && item.before.state !== 'done' ? item.before.state : 'needs';
   if (error) Object.assign(fields, { state: 'needs', unread: true, snoozeUntil: null });
   if (!Object.keys(fields).length) return;
@@ -242,6 +245,9 @@ export async function restoreSend(person: string | null, id: string): Promise<Ou
   if (!item) throw new Error('No such send');
   if (item.state === 'waiting') return item;
   if (item.state !== 'cancelled' || item.undo) throw new Error('Only a cancelled send later comes back.');
+  // The text went back into the compose at the cancel: when the person changed it since, the old text must not go out.
+  const t0 = item.thread ? findThread(person, item.thread) : undefined;
+  if (t0 && item.body.mode !== 'forward' && t0.draft && t0.draft.state !== 'sending' && t0.draft.text !== item.body.text) throw new Error('You changed the text since: send it again from the compose.');
   const now = clock();
   item.state = 'waiting';
   item.cancelledAt = undefined;
@@ -253,6 +259,28 @@ export async function restoreSend(person: string | null, id: string): Promise<Ou
 }
 
 const firing = new Set<string>();
+
+/** How long one send may take before it counts as "Not sure it went out" (a hung connection must not hold it forever). */
+export const SEND_TIMEOUT = 60_000;
+let sendTimeout = SEND_TIMEOUT;
+
+/** The send through the Inbox's path, at most `sendTimeout`: after that it is unsure (it may still finish; it is never
+ *  sent again either way). */
+async function sendOnce(person: string | null, item: OutItem): Promise<SendResult> {
+  if (!deps) return { ok: false, error: 'The Inbox is not ready to send.' };
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<SendResult>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, unsure: true, error: `Not sure it went out (no answer within ${Math.round(sendTimeout / 1000)} s). Check the conversation before you send again.` }), sendTimeout);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([deps.send(person, item), late]);
+  } catch (e) {
+    return { ok: false, unsure: true, error: `Not sure it went out (${(e as Error).message}). Check the conversation before you send again.` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Sends one waiting send now: written as `sending` first, then sent once. */
 export async function fire(person: string | null, id: string): Promise<OutItem | null> {
@@ -271,33 +299,38 @@ export async function fire(person: string | null, id: string): Promise<OutItem |
     return item;
   }
   firing.add(k);
-  item.state = 'sending';
-  save(person, data);
+  let it: OutItem;
   let r: SendResult;
   try {
-    r = deps ? await deps.send(person, item) : { ok: false, error: 'The Inbox is not ready to send.' };
-  } catch (e) {
-    r = { ok: false, unsure: true, error: `Not sure it went out (${(e as Error).message}). Check the conversation before you send again.` };
+    item.state = 'sending';
+    try {
+      save(person, data);
+    } catch (e) {
+      // Not on disk as sending: it does not go out (a restart could not know it went). It waits for the next tick.
+      item.state = 'waiting';
+      throw e;
+    }
+    r = await sendOnce(person, item);
+    const cur = readOut(person);
+    it = cur.items.find((i) => i.id === id) ?? item;
+    const at = clock();
+    it.sentAt = at;
+    if (r.ok) {
+      it.state = 'sent';
+      it.result = { ...(r.messageId ? { messageId: r.messageId } : {}), ...(r.url ? { url: r.url } : {}) };
+      if (r.thread && !it.thread) it.thread = r.thread;
+      const due = remindAt(it.remind, at);
+      if (due && it.thread) cur.followups = [...cur.followups.filter((f) => f.thread !== it.thread), { id: randomUUID().slice(0, 10), thread: it.thread, source: it.source, since: at, at: due, state: 'waiting', createdAt: at }];
+      else if (due) console.error(`[inbox-out] ${id}: sent, but the new mail's conversation is not known: no reminder`);
+    } else {
+      it.state = 'failed';
+      it.error = r.error ?? 'Could not send';
+      if (r.unsure || /^Not sure it went out/.test(it.error)) it.unsure = true;
+    }
+    save(person, cur);
   } finally {
     firing.delete(k);
   }
-  const cur = readOut(person);
-  const it = cur.items.find((i) => i.id === id) ?? item;
-  const at = clock();
-  it.sentAt = at;
-  if (r.ok) {
-    it.state = 'sent';
-    it.result = { ...(r.messageId ? { messageId: r.messageId } : {}), ...(r.url ? { url: r.url } : {}) };
-    if (r.thread && !it.thread) it.thread = r.thread;
-    const due = remindAt(it.remind, at);
-    if (due && it.thread) cur.followups = [...cur.followups.filter((f) => f.thread !== it.thread), { id: randomUUID().slice(0, 10), thread: it.thread, source: it.source, since: at, at: due, state: 'waiting', createdAt: at }];
-    else if (due) console.error(`[inbox-out] ${id}: sent, but the new mail's conversation is not known: no reminder`);
-  } else {
-    it.state = 'failed';
-    it.error = r.error ?? 'Could not send';
-    if (r.unsure || /^Not sure it went out/.test(it.error)) it.unsure = true;
-  }
-  save(person, cur);
   if (!r.ok) await giveBack(person, it, it.error);
   return it;
 }
@@ -372,8 +405,10 @@ export async function tickOut(person: string | null, now = clock()): Promise<voi
   } catch {
     return;
   }
-  for (const i of dueSends(data.items, now)) await fire(person, i.id);
+  // Each due send on its own: one that hangs does not hold up the others (or the reminders).
+  const sends = dueSends(data.items, now).map((i) => fire(person, i.id).catch((e: Error) => console.error(`[inbox-out] ${i.id}: ${e.message}`)));
   await settleFollowUps(person, now);
+  await Promise.all(sends);
 }
 
 /** At start: a send left in `sending` (the service stopped in the middle) may have gone out: failed, never again. */
@@ -395,8 +430,9 @@ export function settleInterrupted(person: string | null): number {
 const people = () => (isMultiplayer() ? listPeople().map((p) => p.id) : [null]);
 
 /** Starts the clock (every second: an undo window is short). Called once at startup with the Inbox's send path. */
-export function startOutbox(d: OutboxDeps, opts: { timer?: boolean } = {}): void {
+export function startOutbox(d: OutboxDeps, opts: { timer?: boolean; sendTimeout?: number } = {}): void {
   deps = d;
+  sendTimeout = opts.sendTimeout ?? SEND_TIMEOUT;
   for (const p of people()) {
     try {
       const data = readOut(p);
@@ -408,10 +444,24 @@ export function startOutbox(d: OutboxDeps, opts: { timer?: boolean } = {}): void
     }
   }
   if (opts.timer === false) return;
-  let busy = false;
+  // Every second, per person: the due sends start at once (each on its own, `firing` keeps one from starting twice);
+  // the reminders' step runs one at a time per person.
+  const busy = new Set<string>();
   setInterval(() => {
-    if (busy) return;
-    busy = true;
-    void Promise.all(people().map((p) => tickOut(p).catch((e: Error) => console.error(`[inbox-out] ${e.message}`)))).finally(() => (busy = false));
+    for (const p of people()) {
+      let data: OutData;
+      try {
+        data = readOut(p);
+      } catch {
+        continue;
+      }
+      for (const i of dueSends(data.items, clock())) void fire(p, i.id).catch((e: Error) => console.error(`[inbox-out] ${i.id}: ${e.message}`));
+      const k = p ?? '';
+      if (busy.has(k) || !data.followups.length) continue;
+      busy.add(k);
+      void settleFollowUps(p)
+        .catch((e: Error) => console.error(`[inbox-out] ${e.message}`))
+        .finally(() => busy.delete(k));
+    }
   }, 1000).unref();
 }

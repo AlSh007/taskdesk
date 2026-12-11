@@ -114,3 +114,20 @@ test('"No reply yet" conversations go to the top, newest reminder first', () => 
   assert.deepEqual([...noReplyIds(fs)], ["c", "d"]);
   assert.equal(noReplyFirst(list, []), list);
 });
+
+test("send keys: one per attempt, kept after a lost answer, new after an answer or a changed text", async () => {
+  const { attemptKey, endAttempt, isNetworkError } = await import("./sendlater.ts");
+  const a = attemptKey("reply:t1", "hello");
+  assert.equal(attemptKey("reply:t1", "hello"), a, "a retry after no answer sends the same key: the service returns the same send");
+  assert.notEqual(attemptKey("reply:t2", "hello"), a, "another conversation has its own");
+  const b = attemptKey("reply:t1", "hello, edited");
+  assert.notEqual(b, a, "a changed text is a new attempt");
+  endAttempt("reply:t1");
+  assert.notEqual(attemptKey("reply:t1", "hello, edited"), b, "after an answer the next Send is a new attempt");
+  // Only a lost answer keeps the key; an error the service gave ends it.
+  assert.equal(isNetworkError(new TypeError("Failed to fetch")), true);
+  assert.equal(isNetworkError(new DOMException("timed out", "TimeoutError")), true);
+  assert.equal(isNetworkError(new Error("HTTP 502")), true, "a proxy's bare 502: the service may have it");
+  assert.equal(isNetworkError(new Error("The conversation is gone.")), false);
+  assert.equal(isNetworkError(new Error("HTTP 400")), false);
+});

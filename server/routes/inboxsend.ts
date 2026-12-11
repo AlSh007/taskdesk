@@ -6,7 +6,7 @@
 //   POST   /api/inbox/outbox/:id/cancel             Undo, Cancel or Edit while it waits; the text goes back to the compose (403 for agents)
 //   POST   /api/inbox/outbox/:id/restore            Undo of a cancelled send later (403 for agents)
 //   POST   /api/inbox/outbox/followups/:id/cancel   no "remind me" for this conversation after all (403 for agents)
-//   POST   /api/inbox/outbox/settings               { undoSeconds: 0|5|10|20 } the person's undo window (their agents too)
+//   POST   /api/inbox/outbox/settings               { undoSeconds: 0|5|10|20 } the person's undo window (403 for agents)
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import { cancelFollowUp, cancelSend, createSend, readOut, restoreSend, setUndoSeconds, undoSecondsFor } from '../inboxsend.ts';
@@ -35,6 +35,7 @@ export function register(router: Router) {
         return json(res, 200, { item, thread: brief(person, item.thread) });
       }
       if (parts[3] === 'settings' && parts.length === 4 && method === 'POST') {
+        if (agent) return mine('changes the undo window');
         const body = await readBody(req);
         return json(res, 200, { undoSeconds: setUndoSeconds(person, body.undoSeconds) });
       }
@@ -49,7 +50,7 @@ export function register(router: Router) {
       }
     } catch (e) {
       const m = (e as Error).message;
-      return json(res, /^No such/.test(m) ? 404 : /going out right now|went out already/.test(m) ? 409 : 400, { error: m });
+      return json(res, /^No such/.test(m) ? 404 : /going out right now|went out already|changed the text/.test(m) ? 409 : 400, { error: m });
     }
     return json(res, 404, { error: 'Not found' });
   });

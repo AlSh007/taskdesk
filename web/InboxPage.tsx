@@ -1609,7 +1609,7 @@ export function InboxThreadPane(props: {
       const ms = threadOrder(full?.messages ?? t.messages);
       const of = (compose.msg && ms.find((m) => m.id === compose.msg)) || [...ms].reverse().find((m) => !m.fromMe) || ms.at(-1);
       const files = (of && mail?.get(of.id)?.files ? mail.get(of.id)!.files : []).map((_, i) => i).filter((i) => !compose.drop?.includes(i));
-      sendTimed({ kind: "reply", thread: t.id, body: { text: fwdText, mode: "forward", msg: of?.id, to, cc: compose.cc, files }, sendAt: at, remind, what: tr("Forwarded {name}", { name }), snapshot }).then(
+      sendTimed({ kind: "reply", thread: t.id, scope: `reply:${t.id}`, body: { text: fwdText, mode: "forward", msg: of?.id, to, cc: compose.cc, files }, sendAt: at, remind, what: tr("Forwarded {name}", { name }), snapshot }).then(
         (r) => (setFwdText(""), done(r, tr("Forwarded to {who}", { who: to }))),
         (e: Error) => (setPosting(false), flash(e.message)),
       );
@@ -1622,7 +1622,7 @@ export function InboxThreadPane(props: {
     const how = isMail ? { mode: compose.mode, msg: compose.msg, ...(compose.edited ? { to: compose.to, cc: compose.cc } : {}) } : isSlack && broadcast ? { broadcast: true } : {};
     // Slack: "@Name" of a known person goes out as a real mention, &, < and > escaped as Slack wants.
     const people = [...Object.entries(slack?.people ?? {}).map(([id, p]) => ({ id, name: p.name, full: p.full })), ...slackMembers.current];
-    sendTimed({ kind: "reply", thread: t.id, body: { text: isSlack ? toSlackText(text, people) : text, ...how }, sendAt: at, remind, what: tr("Sent {name}", { name }), snapshot }).then(
+    sendTimed({ kind: "reply", thread: t.id, scope: `reply:${t.id}`, body: { text: isSlack ? toSlackText(text, people) : text, ...how }, sendAt: at, remind, what: tr("Sent {name}", { name }), snapshot }).then(
       (r) => {
         // Gmail and Slack answer with the result at once; other channels hand it to the agent ("sending").
         done(r, r.thread?.draft?.state === "sending" ? tr("Sending via {via}…", { via }) : tr("Sent via {via}", { via }));

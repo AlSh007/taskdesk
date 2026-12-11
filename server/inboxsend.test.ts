@@ -24,6 +24,8 @@ const enc = (t: string) => Buffer.from(t).toString('base64').replace(/\+/g, '-')
 const sent: { raw: string; threadId?: string }[] = [];
 let n = 0;
 let hang: (() => void) | null = null;
+let hangThread = '';
+let failThread = '';
 const real = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const u = new URL(String(input instanceof Request ? input.url : input));
@@ -31,8 +33,9 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
   if (u.pathname.endsWith('/profile')) return ok({ emailAddress: 'me@example.com', historyId: '1' });
   if (u.pathname.endsWith('/messages/send')) {
-    if (hang) await new Promise<void>((r) => (hang = r));
     const b = JSON.parse(String(init?.body));
+    if (hang && b.threadId === hangThread) await new Promise<void>((r) => (hang = r));
+    if (b.threadId === failThread) return new Response(JSON.stringify({ error: { message: 'Gmail says no' } }), { status: 400 });
     sent.push(b);
     n++;
     return ok({ id: `m-sent-${n}`, threadId: b.threadId ?? `t-new-${n}` });
@@ -224,9 +227,12 @@ test('new mail with the undo window goes out as a new thread; the same key never
   assert.equal(sent.length, before + 1);
 });
 
-test('undo window off: Send goes now, in the call; the setting is the person\'s (their agents may change it)', async () => {
+test('undo window off: Send goes now, in the call; only the person changes the window (agents 403)', async () => {
   assert.equal((await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 7 })).status, 400);
-  assert.equal((await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 0 }, agentCtx)).body.undoSeconds, 0);
+  const byAgent = await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 0 }, agentCtx);
+  assert.equal(byAgent.status, 403, 'an agent cannot take the undo window away');
+  assert.equal((await api('GET', '/api/inbox/outbox')).body.undoSeconds, 10);
+  assert.equal((await api('POST', '/api/inbox/outbox/settings', { undoSeconds: 0 })).body.undoSeconds, 0);
   const id = await thread('t9');
   const before = sent.length;
   const r = await api('POST', '/api/inbox/outbox', { key: 'now-00009', kind: 'reply', thread: id, body: { text: 'Right away.' } });
@@ -253,4 +259,57 @@ test('agents: 403 on send, cancel, restore and reminders; reading is fine; nothi
   assert.equal((await api('POST', '/api/inbox/outbox', { kind: 'reply', thread: id, body: { text: 'x' } })).status, 400, 'no key');
   assert.equal((await api('POST', '/api/inbox/outbox', { key: 'past-00011', kind: 'reply', thread: id, sendAt: now - 3600_000, body: { text: 'x' } })).status, 400);
   assert.equal((await api('POST', '/api/inbox/outbox', { key: 'none-00012', kind: 'reply', thread: 'nope', body: { text: 'x' } })).status, 404);
+});
+
+test('restore after the text was changed: refused, the old text never goes out and the new draft stays', async () => {
+  const id = await thread('t11');
+  await api('POST', '/api/inbox/outbox', { key: 'later-011', kind: 'reply', thread: id, sendAt: now + 3600_000, body: { text: 'Old text.' } });
+  await api('POST', '/api/inbox/outbox/later-011/cancel');
+  await api('POST', `/api/inbox/threads/${id}`, { draft: 'New text.' });
+  const r = await api('POST', '/api/inbox/outbox/later-011/restore');
+  assert.equal(r.status, 409);
+  assert.equal(out.readOut(null).items.find((i) => i.id === 'later-011')!.state, 'cancelled');
+  assert.equal(inbox.findThread(null, id)!.draft?.text, 'New text.');
+});
+
+test('a send that fails keeps the draft written while it waited', async () => {
+  const id = await thread('tfail');
+  failThread = 'tfail';
+  await api('POST', '/api/inbox/outbox', { key: 'fail-0012', kind: 'reply', thread: id, body: { text: 'Mine, held.' } });
+  await api('POST', `/api/inbox/threads/${id}`, { draft: 'Written while it waited.' });
+  now += 10_000;
+  await out.tickOut(null, now);
+  failThread = '';
+  const it = out.readOut(null).items.find((i) => i.id === 'fail-0012')!;
+  assert.equal(it.state, 'failed');
+  assert.equal(it.body.text, 'Mine, held.', 'the failed text stays in the outbox');
+  const t = inbox.findThread(null, id)!;
+  assert.equal(t.draft?.text, 'Written while it waited.');
+  assert.equal(t.state, 'needs');
+});
+
+test('a send that hangs: unsure after the timeout, never sent again, and the other sends go out meanwhile', async () => {
+  out.startOutbox({ send: sendHeld, mirror: (p, b, a) => mirror(p, b, a), now: () => now }, { timer: false, sendTimeout: 200 });
+  const slow = await thread('thang');
+  const fast = await thread('tfast');
+  hangThread = 'thang';
+  hang = () => {};
+  await api('POST', '/api/inbox/outbox', { key: 'hang-0013', kind: 'reply', thread: slow, body: { text: 'Slow.' } });
+  await api('POST', '/api/inbox/outbox', { key: 'fast-0014', kind: 'reply', thread: fast, body: { text: 'Fast.' } });
+  const before = sent.length;
+  now += 10_000;
+  const started = Date.now();
+  await out.tickOut(null, now);
+  assert.ok(Date.now() - started < 5000, 'the tick does not wait for the hung send');
+  assert.equal(sent.length, before + 1, 'the other send went out');
+  assert.equal(out.readOut(null).items.find((i) => i.id === 'fast-0014')!.state, 'sent');
+  const h = out.readOut(null).items.find((i) => i.id === 'hang-0013')!;
+  assert.equal(h.state, 'failed');
+  assert.equal(h.unsure, true);
+  await out.tickOut(null, now + 60_000);
+  assert.equal(out.readOut(null).items.find((i) => i.id === 'hang-0013')!.state, 'failed', 'never fired again');
+  const release = hang;
+  hang = null;
+  hangThread = '';
+  release?.();
 });

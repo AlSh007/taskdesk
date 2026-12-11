@@ -12,6 +12,7 @@ import { t, useT, whenAt } from "./i18n.ts";
 import { history, record, recordCant, undoable, type UndoStep } from "./undo.ts";
 import { INBOX_COMPOSE } from "./inboxcommands.ts";
 import { remindAtOf, suggestWhen } from "./when.ts";
+import { attemptKey, endAttempt, isNetworkError } from "./sendlater.ts";
 import { SetRow } from "./Settings.tsx";
 import { failedList, localZone, REMIND_PRESETS, scheduledList, scheduledOf, secondsLeft, sendLaterPresets, waitingFollowUp, type FollowUp, type OutBody, type OutItem, type Remind, type UndoSeconds } from "./sendlater.ts";
 import { channelName, type InboxSource, type InboxThread } from "./inbox-rules.ts";
@@ -105,8 +106,18 @@ async function undoHeld(id: string) {
  * optional "remind me". Resolves with the item: `waiting` (held), `sent` (undo window off), or throws when it failed
  * (`unsure` on the error: it may have gone out). `what` names it for Undo ("Sent “Pricing”").
  */
-export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string; source?: string; body: OutBody; sendAt?: number; remind?: Remind | null; what: string; snapshot?: Snapshot; key?: string }): Promise<{ item: OutItem; thread?: InboxThread }> {
-  const r = await api.inboxOutSend({ key: o.key ?? newKey(), kind: o.kind, ...(o.thread ? { thread: o.thread } : {}), ...(o.source ? { source: o.source } : {}), body: o.body, ...(o.sendAt ? { sendAt: o.sendAt } : {}), tz: localZone(), ...(o.remind ? { remind: o.remind } : {}) });
+
+export async function sendTimed(o: { kind: "reply" | "compose"; thread?: string; source?: string; body: OutBody; sendAt?: number; remind?: Remind | null; what: string; snapshot?: Snapshot; key?: string; scope?: string }): Promise<{ item: OutItem; thread?: InboxThread }> {
+  const key = o.key ?? (o.scope ? attemptKey(o.scope, JSON.stringify(o.body)) : newKey());
+  let r: { item: OutItem; thread?: InboxThread };
+  try {
+    r = await api.inboxOutSend({ key, kind: o.kind, ...(o.thread ? { thread: o.thread } : {}), ...(o.source ? { source: o.source } : {}), body: o.body, ...(o.sendAt ? { sendAt: o.sendAt } : {}), tz: localZone(), ...(o.remind ? { remind: o.remind } : {}) });
+  } catch (e) {
+    if (isNetworkError(e)) throw Object.assign(new Error(t("No answer from Taskdesk. Send again: it will not go out twice.")), { network: true });
+    if (o.scope) endAttempt(o.scope);
+    throw e;
+  }
+  if (o.scope) endAttempt(o.scope);
   const it = r.item;
   loadOutbox();
   if (it.state === "failed") throw Object.assign(new Error(it.error ?? t("Could not send")), { unsure: !!it.unsure });

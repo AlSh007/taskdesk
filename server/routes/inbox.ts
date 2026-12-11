@@ -303,21 +303,28 @@ export async function sendHeld(person: string | null, item: OutItem): Promise<Ou
   if (!t) return { ok: false, error: 'The conversation is gone.' };
   const forward = item.body.mode === 'forward';
   const other = !forward && t.draft && t.draft.state === 'ready' && t.draft.text !== item.body.text ? t.draft : null;
+  // The other draft goes back after the send, also after one that failed (the failed text stays in the outbox's
+  // failed list; giveBack then keeps this draft).
+  const putBack = () => {
+    if (!other) return;
+    try {
+      updateThread(person, t.id, { draft: other.text }, other.by);
+    } catch {}
+  };
   let r: Awaited<ReturnType<typeof sendNow>>;
   try {
     r = await sendNow(person, t.id, { ...item.body });
   } catch (e) {
     // Refused before anything left (e.g. a Send of the same conversation runs right now).
+    putBack();
     return { ok: false, error: (e as Error).message };
   }
   const b = r.body as { error?: string; draft?: { state?: string; error?: string }; messages?: { id: string; url?: string; fromMe?: boolean }[] };
-  if (r.status !== 200) return { ok: false, error: b.error ?? 'Could not send' };
-  if (b.draft?.state === 'failed') return { ok: false, error: b.draft.error ?? 'Could not send', unsure: /^Not sure it went out/.test(b.draft.error ?? '') };
-  if (other) {
-    try {
-      updateThread(person, t.id, { draft: other.text }, other.by);
-    } catch {}
-  }
+  // Read the answer before the draft goes back (the answer may be the thread itself).
+  const failed: OutSendResult | null =
+    r.status !== 200 ? { ok: false, error: b.error ?? 'Could not send' } : b.draft?.state === 'failed' ? { ok: false, error: b.draft.error ?? 'Could not send', unsure: /^Not sure it went out/.test(b.draft.error ?? '') } : null;
+  putBack();
+  if (failed) return failed;
   const mine = b.messages?.filter((m) => m.fromMe).at(-1);
   return { ok: true, messageId: mine?.id, url: mine?.url };
 }

@@ -54,4 +54,5 @@ export const DE_SENDTIME: Record<string, string> = {
   'Remind me if no reply: 1 day, 3 days, 1 week or a time': 'Erinnern, wenn keine Antwort kommt: 1 Tag, 3 Tage, 1 Woche oder eine Zeit',
   'Z  (after Send)': 'Z  (nach Senden)',
   'Undo send: the text goes back into the compose': 'Senden rückgängig: der Text kommt zurück in den Entwurf',
+  'No answer from Taskdesk. Send again: it will not go out twice.': 'Keine Antwort von Taskdesk. Noch einmal senden: es geht nicht zweimal raus.',
 };

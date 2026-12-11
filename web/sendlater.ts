@@ -76,8 +76,12 @@ export const failedList = (items: OutItem[], now: number): OutItem[] => items.fi
 
 /** Old sends leave the file: done ones after 7 days, at most 500 kept. */
 export function pruneItems(items: OutItem[], now: number): OutItem[] {
-  const keep = items.filter((i) => i.state === "waiting" || i.state === "sending" || now - Math.max(i.sentAt ?? 0, i.cancelledAt ?? 0, i.sendAt, i.createdAt) < 7 * DAY);
-  return keep.slice(-500);
+  // Waiting and sending ones always stay (dropping one would lose a send, or let a retry with its key send it twice);
+  // the cap of 500 counts only finished ones, the newest kept.
+  const open = (i: OutItem) => i.state === "waiting" || i.state === "sending";
+  const done = items.filter((i) => !open(i) && now - Math.max(i.sentAt ?? 0, i.cancelledAt ?? 0, i.sendAt, i.createdAt) < 7 * DAY);
+  const kept = new Set(done.slice(-500));
+  return items.filter((i) => open(i) || kept.has(i));
 }
 
 /** The time a "remind me" comes due, counted from the real send. Null: none. */
@@ -152,7 +156,7 @@ export function zonedTime(y: number, mo: number, d: number, h: number, mi: numbe
   return guess;
 }
 
-/** A valid IANA zone name, else the given fallback (the service's own zone). */
+/** A valid IANA zone name, else the given fallback (UTC by default; the zone is only ever shown). */
 export function cleanZone(tz: unknown, fallback = "UTC"): string {
   if (typeof tz !== "string" || !tz || tz.length > 64) return fallback;
   try {
@@ -203,3 +207,24 @@ export function cleanSendAt(v: unknown, now: number): number | null {
 
 /** Seconds left of an undo window (for the toast's countdown), never below 0. */
 export const secondsLeft = (sendAt: number, now: number) => Math.max(0, Math.ceil((sendAt - now) / 1000));
+
+/** A fetch that got no answer (the network, a timeout) or only a proxy's bare 502/503/504 (no error of the service's
+ *  own): the service may have the send or not. */
+export const isNetworkError = (e: unknown): boolean =>
+  e instanceof TypeError || (typeof DOMException !== "undefined" && e instanceof DOMException && (e.name === "AbortError" || e.name === "TimeoutError")) || (e instanceof Error && /^HTTP 50[234]$/.test(e.message));
+
+const newAttempt = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^\w-]/g, "");
+
+// One key per send attempt and conversation (`scope`), kept until the service answered: a retry after a lost answer
+// sends the same key, and the service returns the send it already has instead of making a second one. Any answer
+// (the send, or an error the service gave) ends the attempt (`endAttempt`); the next Send is a new one. A changed text
+// (`what`: the body as sent) is a new attempt too.
+const attempts = new Map<string, { key: string; what: string }>();
+export function attemptKey(scope: string, what = ""): string {
+  const a = attempts.get(scope);
+  if (a && a.what === what) return a.key;
+  const key = newAttempt();
+  attempts.set(scope, { key, what });
+  return key;
+}
+export const endAttempt = (scope: string): void => void attempts.delete(scope);
