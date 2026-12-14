@@ -268,10 +268,11 @@ fun ChatScreen(
     var focusAsk by remember { mutableStateOf(0) }
     LaunchedEffect(focusAsk) { if (focusAsk > 0) runCatching { boxFocus.requestFocus() } }
     LaunchedEffect(replyFocus) { if (replyFocus > 0) focusAsk++ }
-    // A tap on a quote: the chat scrolls to the message it quotes (by id, else the newest with that excerpt).
-    fun showQuoted(q: Quote, id: String = "") {
+    // A tap on a quote: the chat scrolls to the message it quotes (by id, else the newest with that excerpt before the
+    // reply `reply` that carries it).
+    fun showQuoted(q: Quote, id: String = "", reply: String? = null) {
         val at = rows.indexOfFirst { it.id == id }.takeIf { it >= 0 }
-            ?: Quotes.sourceOf(rows.filter { it.kind == "user" || it.kind == "assistant" }, q)?.let { src -> rows.indexOfFirst { it.id == src.id } }
+            ?: Quotes.sourceOf(rows.filter { it.kind == "user" || it.kind == "assistant" }, q, reply)?.let { src -> rows.indexOfFirst { it.id == src.id } }
             ?: -1
         if (at >= 0) scope.launch { list.animateScrollToItem(at) }
     }
@@ -533,7 +534,7 @@ fun ChatScreen(
                         e,
                         // Shared server: the name above a message someone else typed.
                         author = if (e.kind == "user" && e.by == "person" && e.person != null && me != null && e.person != me) nameOf(e.person) else null,
-                        onQuote = { q -> showQuoted(q) },
+                        onQuote = { q -> showQuoted(q, reply = e.id) },
                         onReply = if (task != null && !archived && !offline && Quotes.quotable(e, picks)) ({
                             setQuote(Quote(Quotes.whoOf(e.kind, e.by, e.person, me, nameOf), Quotes.excerptOf(e.text.orEmpty())), e.id)
                             focusAsk++

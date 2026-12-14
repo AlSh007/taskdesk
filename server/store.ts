@@ -826,7 +826,8 @@ function storedEvents(taskId: string): ChatEvent[] {
         if (ev) Object.assign(ev, rec.fields);
         // A field patched to undefined is left out of the JSON line: `unset` names it, so it goes on reading too.
         if (ev && Array.isArray(rec.unset)) for (const k of rec.unset) delete (ev as unknown as Record<string, unknown>)[k];
-      } else {
+      } else if (!seen.has(rec.id)) {
+        // A failed append's retry writes lines that already reached the disk again: the first copy wins.
         list.push(rec);
         seen.set(rec.id, rec);
       }

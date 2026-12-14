@@ -11,7 +11,6 @@ export const DE_APP: Record<string, string> = {
   '{name} is back in the sidebar.': '{name} ist wieder in der Seitenleiste.',
   'Sidebar: show {name}': 'Seitenleiste: {name} zeigen',
   'Sidebar: hide {name}': 'Seitenleiste: {name} ausblenden',
-  'Back to the main chat': 'Zurück zum Hauptchat',
   'Brings the row back into the sidebar': 'Holt die Zeile zurück in die Seitenleiste',
   'Its page still opens with its keys': 'Die Seite öffnet sich weiter mit ihren Tasten',
   'Hide {name} in the sidebar': '{name} in der Seitenleiste ausblenden',

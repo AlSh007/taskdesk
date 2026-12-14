@@ -313,7 +313,7 @@ struct TaskChat: View {
                                                       voiceCancel: { voiceAction("voice-cancel", e) },
                                                       voiceRetry: { voiceAction("voice-retry", e) },
                                                       reply: d.quotable.contains(e.id) ? { startQuote(e) } : nil,
-                                                      showQuote: { q in showQuoted(q) })
+                                                      showQuote: { q in showQuoted(q, reply: e.id) })
                             .equatable()
                         case let .tools(list): ToolGroup(tools: list)
                         }
@@ -713,9 +713,10 @@ struct TaskChat: View {
         if focus { focused = true }
     }
 
-    /// A tap on a quote: the chat scrolls to that message (by id, else the newest message with that excerpt).
-    private func showQuoted(_ q: Quote, id: String? = nil) {
-        let target = id.flatMap { i in events.contains { $0.id == i } ? i : nil } ?? Quotes.source(events.filter { $0.kind == "user" || $0.kind == "assistant" }, q)?.id
+    /// A tap on a quote: the chat scrolls to that message (by id, else the newest message with that excerpt before the
+    /// reply `reply` that carries it).
+    private func showQuoted(_ q: Quote, id: String? = nil, reply: String? = nil) {
+        let target = id.flatMap { i in events.contains { $0.id == i } ? i : nil } ?? Quotes.source(events.filter { $0.kind == "user" || $0.kind == "assistant" }, q, reply: reply)?.id
         guard let target else { return }
         quoteJump = (target, (quoteJump?.n ?? 0) + 1)
     }

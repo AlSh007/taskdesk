@@ -18,8 +18,46 @@ export const LEAVES_TASK = new Set([
   'install-mac-app',
 ]);
 
-/** May an agent's `ui` command run while the person has a task open? */
-export const agentCommandAllowed = (id: string, open: string | null): boolean => !open || !LEAVES_TASK.has(id);
+// The only ⌘K commands an agent's `ui` `command` may run: they open or close a view (a panel, a page, a picker the
+// person then uses). Every other command (a setting, "without asking", the guard, trust, sign-in/out, delete, archive,
+// update, run …) stays the person's own: the window runs it with the person's rights, so an agent must never reach it.
+// Fail closed: a command not on this list does nothing. server/tools.ts refuses it too, with this list.
+export const AGENT_COMMANDS: ReadonlySet<string> = new Set([
+  'search',
+  'find',
+  'to-newest',
+  'steps',
+  'links',
+  'artifact',
+  'changes',
+  'files',
+  'preview-full',
+  'browser',
+  'browser-dock',
+  'panel',
+  'side-panel',
+  'panel-launcher',
+  'panel-hide',
+  'help',
+  'todos',
+  'inbox',
+  'bots',
+  'settings',
+  'usage',
+  'care',
+  'memory',
+  'connectors',
+  'passwords',
+  'secrets',
+  'account',
+  'mac',
+  'model',
+  'place',
+]);
+
+/** May an agent's `ui` command run? Only a view command, and never one that leaves the open task. */
+export const agentCommandAllowed = (id: string, open: string | null): boolean =>
+  AGENT_COMMANDS.has(id) && !(open && LEAVES_TASK.has(id));
 
 /** Which task to show for an agent's `ui` action aimed at `target`: the target when nothing (or it) is open, else
  *  null (stay; the caller shows a note with Open it). */

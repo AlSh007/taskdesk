@@ -622,11 +622,12 @@ export async function slackCall(fetcher, token, method, params = {}) {
 /** Slack's markup as plain text: mentions and channels by name, links as "label (url)", entities decoded. */
 export function slackText(text, names = {}) {
   return String(text ?? '')
-    .replace(/<@([A-Z0-9]+)(\|[^>]*)?>/g, (_, id) => `@${names[id] ?? id}`)
-    .replace(/<#[A-Z0-9]+\|([^>]*)>/g, '#$1')
+    // [^<>]: without a closing '>' a match cannot run past the next '<', so a long text of '<@A' stays linear.
+    .replace(/<@([A-Z0-9]+)(\|[^<>]*)?>/g, (_, id) => `@${names[id] ?? id}`)
+    .replace(/<#[A-Z0-9]+\|([^<>]*)>/g, '#$1')
     .replace(/<!(here|channel|everyone)>/g, '@$1')
-    .replace(/<(https?:[^|>]+)\|([^>]+)>/g, '$2 ($1)')
-    .replace(/<(https?:[^>]+)>/g, '$1')
+    .replace(/<(https?:[^|<>]+)\|([^<>]+)>/g, '$2 ($1)')
+    .replace(/<(https?:[^<>]+)>/g, '$1')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
@@ -1206,6 +1207,11 @@ export async function gmailAction(a, { fetcher = fetch, dir = CONFIG_DIR } = {})
 const MAX_HTML = 600_000
 const MAX_INLINE = 400_000
 const MAX_INLINE_N = 8
+/** Characters of data: addresses one thread may hold in all. Each mention of a cid: address becomes a whole copy of the
+ *  image, so a small mail that names one image a thousand times would grow to hundreds of MB; the input limits above
+ *  only cover what is fetched. 8 images of MAX_INLINE, each named once, fit. */
+export const MAX_INLINE_TOTAL = 8_000_000
+const mentions = (html, needle) => html.split(needle).length - 1
 
 /** The parts of a Gmail payload: the HTML body, the plain body, attachments and inline images (by Content-ID). Pure. */
 export function mailParts(payload) {
@@ -1239,18 +1245,25 @@ export async function readMail(a, { fetcher = fetch, dir = CONFIG_DIR } = {}) {
     // The thread's labels (Gmail shows a thread starred when one of its messages is).
     const labels = [...new Set((th.messages ?? []).flatMap(m => m.labelIds ?? []))].filter(l => typeof l === 'string' && LABEL_ID.test(l))
     let budget = MAX_INLINE_N
+    let room = MAX_INLINE_TOTAL
     const messages = []
     for (const m of th.messages ?? []) {
       const parts = mailParts(m.payload)
       let html = parts.html && parts.html.length <= MAX_HTML ? parts.html : null
       if (html) {
         for (const img of parts.inline) {
-          if (!html.includes(`cid:${img.cid}`) || !img.id || img.size > MAX_INLINE || budget <= 0) continue
+          const ref = `cid:${img.cid}`
+          const n = mentions(html, ref)
+          // An image that would not fit stays a cid: address and is not fetched (Gmail's size is the decoded size).
+          if (!n || !img.id || img.size > MAX_INLINE || budget <= 0 || n * Math.ceil((img.size * 4) / 3) > room) continue
           budget--
           try {
             const att = await get(`/messages/${encodeURIComponent(m.id)}/attachments/${encodeURIComponent(img.id)}`)
             const data = String(att.data ?? '').replace(/-/g, '+').replace(/_/g, '/')
-            html = html.split(`cid:${img.cid}`).join(`data:${img.mime};base64,${data}`)
+            const address = `data:${img.mime};base64,${data}`
+            if (data.length > Math.ceil((MAX_INLINE * 4) / 3) + 4 || n * address.length > room) continue
+            room -= n * address.length
+            html = html.split(ref).join(address)
           } catch {}
         }
       }

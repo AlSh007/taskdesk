@@ -345,8 +345,13 @@ test('run_on_mac: setting off (default) shows a card; Always turns it on; then i
   assert.equal(runsOf(cardEv.id).length, 0);
 
   // "Always run on my computer" = the setting on: the waiting card runs by itself, the agent hears the result on the card.
-  heard.length = 0;
+  // The switch alone (Settings) runs no waiting card: only the person's click on the card's Always does.
   mc.setMacAuto('ann', true);
+  const waiting = store.getEvents(task.id).find((e) => e.id === cardEv.id) as { answered?: boolean; mac?: unknown[] };
+  assert.ok(!waiting.answered && !waiting.mac?.[0], 'the switch approves no waiting card');
+  mc.setMacAuto('ann', false);
+  heard.length = 0;
+  mc.setMacAuto('ann', true, true);
   assert.deepEqual(mc.macAuto('ann'), { on: true });
   await until('card run', () => runsOf(cardEv.id).length === 1);
   await until('agent hears', () => heard.some((h) => /No saved logins/.test(h.text)));

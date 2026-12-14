@@ -295,3 +295,17 @@ test('a picture on every slide goes into the page once', () => {
 test('docx: embedded HTML (altChunk) is not rendered', () => {
   assert.ok(docxPage('a.docx', '/L/', '').includes('renderAltChunks:false'));
 });
+
+test('pptx: a chart frame is drawn from its chart part as an SVG', () => {
+  const C = 'xmlns:c="c" xmlns:a="a"';
+  const buf = zip({
+    'ppt/presentation.xml': `<p:presentation xmlns:p="p" xmlns:r="${R}"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': `<Relationships><Relationship Id="rId2" Type="${R}/slide" Target="slides/slide1.xml"/></Relationships>`,
+    'ppt/slides/slide1.xml': `<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="${R}" xmlns:c="c"><p:cSld><p:spTree><p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="3429000"/></p:xfrm><a:graphic><a:graphicData><c:chart r:id="rId5"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>`,
+    'ppt/slides/_rels/slide1.xml.rels': `<Relationships><Relationship Id="rId5" Type="${R}/chart" Target="../charts/chart1.xml"/></Relationships>`,
+    'ppt/charts/chart1.xml': `<c:chartSpace ${C}><c:chart><c:plotArea><c:lineChart><c:ser><c:val><c:numRef><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt><c:pt idx="2"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>`,
+  });
+  const html = pptxPage('d.pptx', buf, '');
+  assert.ok(html.includes('class="sh chart" style="left:0%;top:0%;width:50%;height:50%"'));
+  assert.ok(html.includes('<svg class="chart"') && html.includes('<path d="M'), 'the line of the series');
+});

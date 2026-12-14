@@ -159,6 +159,8 @@ test('the shim is one script that parses, and goes in whatever shape the page ha
   assert.equal(pv.withShim('<html lang="en"><body>x</body></html>', 'S'), '<html lang="en">S<body>x</body></html>');
   assert.equal(pv.withShim('<!DOCTYPE html><p>x', 'S'), '<!DOCTYPE html>S<p>x');
   assert.equal(pv.withShim('<p>x', 'S'), 'S<p>x');
+  // No closing '>': linear, not quadratic (a 200k page of "<head" took seconds before).
+  { const t = Date.now(); pv.withShim('<head'.repeat(40_000), 'S'); assert.ok(Date.now() - t < 500); }
   assert.equal(pv.withShim('<HEAD><title>t</title>', 'S'), '<HEAD>S<title>t</title>');
 });
 

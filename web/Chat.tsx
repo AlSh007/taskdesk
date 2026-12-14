@@ -1525,7 +1525,8 @@ function Ticking({ on, turn, children }: { on: boolean; turn?: number; children:
 type RowActions = {
   editQueued: (ev: Extract<ChatEvent, { kind: "user" }>) => void;
   cancelQueued: (eventId: string) => void;
-  jumpToQuote: (q: Quote) => void;
+  /** `reply`: the id of the message that carries the quote (`sourceOf`). */
+  jumpToQuote: (q: Quote, reply: string) => void;
   react: (eventId: string, emoji: string, on: boolean) => void;
   scrollToEvent: (id: string, mark?: boolean) => boolean;
   sendNow: (eventId: string) => void;
@@ -1725,7 +1726,7 @@ export function Chat(props: {
     () => ({
       editQueued: (ev) => latest.current?.editQueued(ev),
       cancelQueued: (id) => latest.current?.cancelQueued(id),
-      jumpToQuote: (q) => latest.current?.jumpToQuote(q),
+      jumpToQuote: (q, reply) => latest.current?.jumpToQuote(q, reply),
       react: (id, emoji, on) => latest.current?.react(id, emoji, on),
       scrollToEvent: (id, mark) => latest.current?.scrollToEvent(id, mark) ?? false,
       sendNow: (id) => latest.current?.sendNow(id),
@@ -1875,8 +1876,8 @@ export function Chat(props: {
     }
     return true;
   };
-  const jumpToQuote = (q: Quote) => {
-    const src = sourceOf(quotable, q);
+  const jumpToQuote = (q: Quote, reply: string) => {
+    const src = sourceOf(quotable, q, reply);
     if (!src || !scrollToEvent(src.id)) flashNote(tr("That message is no longer in this chat"));
   };
   // A long chat paints its end first, so the task opens at once; the rest follows right after the first frame.
@@ -2022,7 +2023,7 @@ export function Chat(props: {
     const others = paths.filter((p) => !images.includes(p));
     const before = paths.length ? files.restore([...images.map((path) => ({ path, image: true })), ...others.map((path) => ({ path, image: false }))]) : 0;
     const { quote: q, body } = splitQuote(bodyOf(ev.text));
-    if (q) setQuote({ ...q, id: sourceOf(quotable, q)?.id ?? "" });
+    if (q) setQuote({ ...q, id: sourceOf(quotable, q, ev.id)?.id ?? "" });
     const text = (q ? body.trim() : bodyOf(ev.text)).replace(/\[image[ \u00A0]#(\d+)\]/g, (_, n: string) => imageRef(Number(n) + before));
     setDraft((cur) => (cur.trim() ? `${text}\n\n${cur}` : text));
     onOpenComposer();
@@ -2472,8 +2473,8 @@ export function Chat(props: {
           </div>
         )}
         <UserMsg
-          onQuote={stable.jumpToQuote}
-          quoteSource={(q) => sourceOf(quotable, q)?.text}
+          onQuote={(q) => stable.jumpToQuote(q, ev.id)}
+          quoteSource={(q) => sourceOf(quotable, q, ev.id)?.text}
           text={ev.explain ? explainText(ev.text) : ev.text}
           voice={ev.voice}
           onVoiceRetry={ev.voice && !ev.local ? () => api.retryVoice(task.id, ev.id) : undefined}

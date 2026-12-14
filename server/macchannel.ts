@@ -1273,10 +1273,13 @@ export function macAutoRuns(person: string | null, _cmd?: { command: string; act
  * The person switches "Run on my Mac without asking". Switched on, the Mac commands that wait on their open cards run
  * at once (or queue while the Mac is away).
  */
-export function setMacAuto(person: string | null, on: boolean): { on: boolean } {
+/** `waiting`: also run the person's run_on_mac cards that wait now. Only the person's own click on a card's "Always
+ *  run on my computer" does that; the switch in Settings only covers the next commands, so a switch flipped any other
+ *  way never runs a command the person has not seen. */
+export function setMacAuto(person: string | null, on: boolean, waiting = false): { on: boolean } {
   saveSettings({ macAuto: on }, person);
   changed(person);
-  if (on) {
+  if (on && waiting) {
     for (const t of listTasks()) {
       if ((t.owner ?? null) !== person || t.status === 'archived') continue;
       for (const e of getEvents(t.id)) {

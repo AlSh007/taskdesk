@@ -135,6 +135,7 @@ test('gmailThread: the whole thread, own mail marked, the whole Gmail inbox mirr
 test('slackText, slackHits, slackConversations', () => {
   assert.equal(s.slackPlain('Plan *Friday* _x_ snake_case ~old~ 2*3*4'), 'Plan Friday x snake_case old 2*3*4')
   assert.equal(s.slackText('hi <@U2> see <https://example.com|this> in <#C1|general> &amp; more', { U2: 'Tim' }), 'hi @Tim see this (https://example.com) in #general & more')
+  { const t = Date.now(); s.slackText('<@A|'.repeat(30_000) + '<https:x'.repeat(30_000)); assert.ok(Date.now() - t < 500, 'slackText stays linear without a closing >') }
   const im = { id: 'D1', is_im: true }
   const ch = { id: 'C1', name: 'eng' }
   const matches = [
@@ -1028,4 +1029,31 @@ test('parseUtcExpiry and googleToken: naive UTC expiry from google-auth refreshe
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+test('readMail: an image named many times stays a cid: address (no copy per mention); a normal newsletter still inlines', async () => {
+  fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }))
+  fs.mkdirSync(path.join(dir, 'google'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'google', 'me@example.com.json'), JSON.stringify({ token: 'ya29.ok', expiry: '2999-01-01T00:00:00Z', refresh_token: 'r', client_id: 'c', token_uri: 'https://oauth2.googleapis.com/token' }))
+  const b64 = s => Buffer.from(s).toString('base64url')
+  const img = (n, size) => ({ filename: `i${n}.png`, mimeType: 'image/png', headers: [{ name: 'Content-ID', value: `<c${n}>` }], body: { size, attachmentId: `a${n}` } })
+  const data = 'A'.repeat(Math.ceil((399_000 * 4) / 3))
+  const mail = (id, html, n) => ({ id, payload: { mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', body: { data: b64(html) } }, ...Array.from({ length: n }, (_, k) => img(k, 399_000))] } })
+  const thread = { messages: [
+    mail('evil', '<img src="cid:c0">'.repeat(1000), 1),
+    mail('news', Array.from({ length: 7 }, (_, k) => `<img src="cid:c${k}">`).join(''), 7),
+  ] }
+  const fetched = []
+  const fetcher = async url => {
+    const u = new URL(url)
+    if (u.pathname.includes('/attachments/')) return fetched.push(u.pathname), new Response(JSON.stringify({ data }), { status: 200 })
+    return new Response(JSON.stringify(thread), { status: 200 })
+  }
+  const r = await s.readMail({ channel: 'email', connector: 'google-work', account: 'me@example.com', ext: 't1' }, { fetcher, dir })
+  assert.equal(r.ok, true)
+  const [evil, news] = r.messages
+  assert.ok(evil.html.length < 100_000, `crafted mail grew to ${evil.html.length}`)
+  assert.ok(evil.html.includes('cid:c0'))
+  assert.ok(!fetched.some(p => p.includes('/evil/')), 'the image that does not fit is not fetched')
+  assert.ok(!news.html.includes('cid:') && news.html.split('data:image/png;base64,').length === 8)
 })

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type MemoryMode, type MemoryNote, type MemoryNoteMeta, type MemoryState, type MemoryType } from "./api.ts";
 import { SetAdvanced, SetGroup, SetRow, SetTitle } from "./Settings.tsx";
 import { isTyping } from "./typing.ts";
+import { fold } from "./find.ts";
 import { uiLocale, useT } from "./i18n.ts";
 import { Empty, Segmented, Select, Badge, Button, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -29,8 +30,8 @@ const kb = (b: number) => (b < 1024 ? `${b} B` : `${(b / 1024).toFixed(b < 10240
 
 /** The notes that match the search words (all words, in name, description or type) and the type filter, newest first. */
 export function filterNotes(notes: MemoryNoteMeta[], q: string, type: TypeFilter = "all"): MemoryNoteMeta[] {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = (n: MemoryNoteMeta) => words.every((w) => `${n.name} ${n.description} ${n.type ?? ""}`.toLowerCase().includes(w));
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const hit = (n: MemoryNoteMeta) => words.every((w) => fold(`${n.name} ${n.description} ${n.type ?? ""}`).includes(w));
   return notes.filter((n) => (type === "all" || n.type === type) && hit(n)).sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 type TypeFilter = MemoryType | "all";

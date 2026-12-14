@@ -4,8 +4,13 @@ import { agentCommandAllowed, agentTarget, openOnRaise } from './stayput.ts';
 
 test('an agent never runs a command that leaves the open task', () => {
   for (const id of ['next', 'prev', 'new', 'side-chat', 'nav-back']) assert.equal(agentCommandAllowed(id, 'a'), false, id);
-  for (const id of ['panel', 'terminal', 'links', 'artifact', 'browser']) assert.equal(agentCommandAllowed(id, 'a'), true, id);
-  assert.equal(agentCommandAllowed('next', null), true);
+  for (const id of ['panel', 'links', 'artifact', 'browser']) assert.equal(agentCommandAllowed(id, 'a'), true, id);
+});
+
+test('an agent runs only view commands: never a setting, an approval or an unknown command', () => {
+  for (const id of ['mac-auto', 'mac-guard', 'mac-guard-forget', 'update', 'archive', 'terminal', 'no-such-command', ''])
+    for (const open of ['a', null]) assert.equal(agentCommandAllowed(id, open), false, `${id} ${open}`);
+  assert.equal(agentCommandAllowed('settings', null), true);
 });
 
 test('an agent shows another task only when nothing (or that task) is open', () => {

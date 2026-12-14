@@ -2431,7 +2431,8 @@ export function App() {
             return;
           }
           if (msg.action === "command" && msg.id) {
-            // Commands that leave the open task (next, new, a side chat, …) stay the person's own.
+            // Only view commands (web/stayput.ts AGENT_COMMANDS); settings, approvals and commands that leave the open
+            // task stay the person's own: the window would run them with the person's rights.
             if (agentCommandAllowed(String(msg.id), selectedRef.current))
               window.dispatchEvent(new CustomEvent("taskdesk:cmd", { detail: String(msg.id) }));
           }
@@ -2652,9 +2653,10 @@ export function App() {
     if (creating) leaveListPage(true);
   }, [creating, selected]);
   const myBots = mp ? bots.filter((b) => b.channel || myBot(tasks.find((t) => t.id === b.id) ?? b)) : bots;
+  // The logo: the New task view (also closes any page).
   const goHome = () => {
-    setCreating(false);
     go({ page: "home" });
+    setCreating(true);
   };
   const showBoard = () => {
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -6912,7 +6914,7 @@ export function App() {
               variant="ghost"
               size="sm"
               className="side-brand"
-              tip={tr("Back to the main chat")}
+              tip={tr("New task")}
               onClick={goHome}
               onKeyDown={(e) => { if (e.key === "Enter") e.stopPropagation(); }}
             >
