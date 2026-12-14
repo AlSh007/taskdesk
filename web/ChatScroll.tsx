@@ -104,10 +104,18 @@ export function useChatScroll(scrollRef: RefObject<HTMLDivElement | null>, event
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollRef, remember]);
 
-  // A card that opens while the chat follows the bottom and is taller than the chat: it shows from its top, so it
-  // reads from the start; one that fits shows whole at the bottom.
-  const shownCard = useRef<string | null>(null);
+  // A card that opens while the chat is open and follows the bottom, and is taller than the chat: it shows from its
+  // top, so it reads from the start; one that fits shows whole at the bottom. Opening the chat always shows its very
+  // bottom, also under a tall card (the card already there when the chat loads counts as seen): a chat opened higher up
+  // counted as scrolled up, so every new message showed the pill.
+  const shownCard = useRef<string | null | undefined>(undefined);
+  const loaded = events != null;
   useLayoutEffect(() => {
+    if (!loaded) return;
+    if (shownCard.current === undefined) {
+      shownCard.current = cardId;
+      return;
+    }
     if (!cardId || shownCard.current === cardId) return;
     shownCard.current = cardId;
     const box = scrollRef.current;
@@ -121,7 +129,7 @@ export function useChatScroll(scrollRef: RefObject<HTMLDivElement | null>, event
     box.scrollTop = to;
     remember();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cardId]);
+  }, [cardId, loaded]);
 
   // ⌘↓ (Ctrl+↓ outside the Mac; keymap.data.ts task.newest, also ⌘K): to the newest message. In a text field only
   // when the cursor is already at its end, so ⌘↓ still moves the cursor down a longer text first.

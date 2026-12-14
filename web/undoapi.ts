@@ -289,6 +289,8 @@ export const NO_STEP = [
   "openClaude", "browserTicket", "macBrowserOpen", "checkLogin", "accountCheck", "addAccountStatus", "retryVoice", "cancelVoice",
   // The tour's answers: each step has its own Back in the tour.
   "onboardingStep",
+  // The bug report preview (web/BugReport.tsx): it only builds the report to show; nothing is sent or saved.
+  "bugPreview",
   // A widget page's preview address: only adds the page to the task's Preview list, like opening it.
   "widgetPreview",
   // The profile picture (Settings › Updates and system): the row itself is the way back (Use initials, Use account picture, Upload…).

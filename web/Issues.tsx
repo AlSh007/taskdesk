@@ -1098,6 +1098,8 @@ export function IssuesPage({ tasks, multi, onOpenTask, flash, onBack, side = fal
               disabled={importing}
               onSelect={() => {
                 setImporting(true);
+                // The menu closes on the click: the toast says it runs (Linear can take a few seconds).
+                flash(tr("Importing from Linear…"));
                 api.importLinear().then(
                   (r) => {
                     setImporting(false);

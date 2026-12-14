@@ -19,6 +19,7 @@ import { getPerson, isMultiplayer, listPeople, setAdmin } from '../people.ts';
 import { inviteCode, meshConfig, peopleWithDevices } from '../mesh.ts';
 import { addStatus, checkNewPerson, checkRemove, checkRoleChange, writeRequest, type AddStep } from '../addperson.ts';
 import { removePerson } from '../removeperson.ts';
+import { broadcast } from '../store.ts';
 import { dropInvited, invitedList, isInvited, noteInvited, setInviteCode, syncAddStatus } from '../invites.ts';
 
 /** One row of the Team page. */
@@ -86,6 +87,8 @@ export function register(router: Router) {
         if (why) return json(res, getPerson(id) ? 409 : 404, { error: why });
         const p = setAdmin(id, body.admin);
         if (!p) return json(res, 500, { error: 'Taskdesk could not change people.json.' });
+        // That person's open app reads /api/me again, as after a name change: an admin's pages (Team) go away at once.
+        broadcast({ type: 'me', person: p.id });
         return json(res, 200, { id: p.id, admin: p.admin });
       }
       if (method === 'DELETE') {

@@ -93,7 +93,7 @@ import { Acp, Updates, agyBin, allowPermission, googleModels, bridgeServer, reje
 import { agentSpec, wrapperMode, antigravityModel, fullAccessCalls, lowReasoningCalls, modelCall, readOnlyCalls, resumeWay, sessionModels, traitCalls, withConfig, withInstructions, type AcpAgentSpec, type AcpCall, type AcpSession } from './acpagents.ts';
 import { acpSpawn, remember } from './acpprobe.ts';
 import { type Provider, KINDS, accountOf, agentKeyEnv, cannotRunText, claudeCannotRun, refusedModel, codexAccountEnv, agyRun, needsKey, providerStatus, providerModels, tierModelsFor, claudeEnv, claudeSettings, codexBin, codexCli, elsewhereProblem, engineOf, getProvider, runsElsewhere, listProviders, ownerSession, portableSession, readKey, readKeyFor, readSharedKeyFor, sharedSourceUser } from './providers.ts';
-import { LimitBook, byRoom, quotaText, resetsIn, roomOf, sameKindFirst, signedOutError } from './fallback.ts';
+import { LimitBook, byRoom, exhaustedUntil, quotaText, resetsIn, roomOf, sameKindFirst, signedOutError } from './fallback.ts';
 import { looksReady, smallAskProvider, subscriptionOf, subscriptionsFor } from './modelready.ts';
 import {
   type ChatEvent,
@@ -165,8 +165,42 @@ const TRANSIENT_RETRIES = 6;
 const transientTries = new Map<string, number>();
 /** Providers other than Claude that hit their quota, per person: a limited task skips them (fallback.ts). */
 const providerLimits = new LimitBook();
+/** Short-lived cooldown for providers whose live status reported 0 % room left, so exhausted accounts ahead in the
+ *  fallback order are not re-probed on every task or tick. Kept separate from `providerLimits` so UI reset times stay untouched. */
+const probeExhausted = new LimitBook();
 /** When a provider's runtime limit ends for this person (ms), or null when it is not limited. */
 export const providerLimitedUntil = (person: string | null | undefined, provider: string): number | null => providerLimits.until(person ?? null, provider);
+
+/**
+ * Records a live provider status check for `person`: caches exhausted usage windows in `probeExhausted`, clears it when
+ * the provider has room again, and immediately wakes waiting limited tasks of `person` if a ready subscription has room
+ * (instead of waiting for the 30 s `tick()` timer while the UI already offers "Continue on <provider>").
+ */
+export function noteProviderStatus(person: string | null | undefined, st: Provider & { ready: boolean; usage?: { pct: number; resetsAt?: number | null }[] }) {
+  const who = person ?? null;
+  if (!st.ready || st.kind === 'claude') return;
+  const until = exhaustedUntil(st.usage);
+  if (until !== null) {
+    probeExhausted.mark(who, st.id, until);
+    return;
+  }
+  probeExhausted.clear(who, st.id);
+  if (!subscriptionOf(st, who)) return;
+  if (isServer() && !autoSwitchOn()) return;
+  const waiting = listTasks().some(
+    (t) =>
+      t.pending === 'limit' &&
+      t.status !== 'archived' &&
+      !t.incognito &&
+      !t.limitLogin &&
+      !running.has(t.id) &&
+      !transientTries.has(t.id) &&
+      !fallbackChecking.has(t.id) &&
+      (t.owner ?? null) === who &&
+      (t.provider || 'claude') !== st.id,
+  );
+  if (waiting) void resumeOnFallback();
+}
 
 /** Can a new turn of this person run on Claude now? Server: a usable account. Mac: a login whose limit is not hit. */
 function claudeReadyFor(person: string | null): boolean {
@@ -209,15 +243,16 @@ async function pickSubscription(task: Task, except: string | null): Promise<Prov
   if (task.incognito) return null;
   const person = task.owner ?? null;
   const ok = (p: Provider) => {
-    if (p.id === except || (task.providerRetryAt?.[p.id] ?? 0) > Date.now() || providerLimits.limited(person, p.id)) return false;
+    if (p.id === except || (task.providerRetryAt?.[p.id] ?? 0) > Date.now() || providerLimits.limited(person, p.id) || probeExhausted.limited(person, p.id)) return false;
     if (!fitsPlace(p, task)) return false;
     if (isMultiplayer() && !can(engineOf(p), 'sharedServer')) return false;
     return p.kind === 'claude' ? claudeReadyFor(person) : looksReady(p, person);
   };
   let subs = subscriptionsFor(person).filter(ok);
+  if (!subs.length) return null;
   const status = new Map<string, Promise<Awaited<ReturnType<typeof providerStatus>> | null>>();
-  const statusOf = (p: Provider) => {
-    if (!status.has(p.id)) status.set(p.id, orElse(providerStatus(p, person), 40_000, null));
+  const statusOf = (p: Provider, fresh = false) => {
+    if (fresh || !status.has(p.id)) status.set(p.id, orElse(providerStatus(p, person), 40_000, null));
     return status.get(p.id)!;
   };
   if (getSettings(person).fallback.by === 'room' && subs.length > 1) {
@@ -227,10 +262,40 @@ async function pickSubscription(task: Task, except: string | null): Promise<Prov
   }
   // Another account of the same agent first (Codex, Antigravity), as Claude moves to its next account.
   if (except) subs = sameKindFirst(subs, getProvider(except).kind);
+  if (subs[0]?.kind === 'claude') return subs[0];
+  // Probe all non-Claude candidates in parallel so exhausted accounts ahead in the order do not delay a ready fallback.
+  for (const p of subs) if (p.kind !== 'claude') void statusOf(p);
+  const failed: Provider[] = [];
   for (const p of subs) {
     if (p.kind === 'claude') return p;
     const st = await statusOf(p);
-    if (st?.ready && roomOf(st.usage) !== 0) return p;
+    if (st?.ready) {
+      const until = exhaustedUntil(st.usage);
+      if (until !== null) {
+        probeExhausted.mark(person, p.id, until);
+        continue;
+      }
+      probeExhausted.clear(person, p.id);
+      return p;
+    }
+    failed.push(p);
+  }
+  // A live probe can fail transiently under load (e.g. concurrent CLI checks). Retry failed candidates once in parallel
+  // before parking the task on the limit banner.
+  if (failed.length) {
+    for (const p of failed) void statusOf(p, true);
+    for (const p of failed) {
+      const st = await statusOf(p);
+      if (st?.ready) {
+        const until = exhaustedUntil(st.usage);
+        if (until !== null) {
+          probeExhausted.mark(person, p.id, until);
+          continue;
+        }
+        probeExhausted.clear(person, p.id);
+        return p;
+      }
+    }
   }
   return null;
 }
@@ -250,8 +315,19 @@ async function modelOn(to: Provider, task: Task): Promise<string> {
 /** Where a task that moves because of a limit goes back to: the subscription it was on first (kept across hops); none
  *  when it moves back there now. */
 function backOf(task: Task, from: Provider, to: Provider, until?: number): Task['limitFrom'] {
-  const first = task.limitFrom ?? (subscriptionOf(from, task.owner ?? null) ? { provider: from.id, model: task.model, ...(until ? { until } : {}) } : null);
+  // The task's model belongs to `from` only while the task is still on it: one that moved meanwhile (returnFromLimit
+  // while a limited turn ended) holds the other provider's model, and Codex then got a Claude model on every return.
+  const model = (task.provider || 'claude') === from.id ? task.model : fitModel(from, '');
+  const first = task.limitFrom ?? (subscriptionOf(from, task.owner ?? null) ? { provider: from.id, model, ...(until ? { until } : {}) } : null);
   return first && first.provider !== to.id ? first : null;
+}
+
+/** A model that `p` can run: a Claude model kept for Codex or Antigravity (an older limit race stored one) becomes the
+ *  provider's default, else every turn there fails and the task bounces between providers. */
+export function fitModel(p: Provider, model: string): string {
+  const engine = engineOf(p);
+  if ((engine === 'codex' || engine === 'antigravity') && /^(claude-|opus$|sonnet$|haiku$|fable$)/i.test(model)) return p.models[0] ?? KINDS[p.kind].models[0] ?? '';
+  return model;
 }
 
 /** The Claude Code process ended without a reason we know (a bare "exited with code 1": a crash, an OOM kill, a cut
@@ -973,10 +1049,16 @@ export function withoutFreshCard(cards: FreshRun[] | null | undefined, used: Fre
   return rest.length ? rest : null;
 }
 
-function saveSession(taskId: string, patch: { sessionId?: string; lastUuid?: string | null }) {
+function saveSession(taskId: string, patch: { sessionId?: string; sessionProvider?: string | null; lastUuid?: string | null }) {
   if (!running.get(taskId)?.fresh) return updateTask(taskId, patch);
   const fr = getTask(taskId)?.freshRun;
   if (fr) updateTask(taskId, { freshRun: { ...fr, ...patch } });
+}
+
+/** The session (Claude) or thread (Codex) this run works in: a fresh run's own (freshRun), else the task's. saveSession writes it. */
+function runSessionId(taskId: string, run: Run): string | null | undefined {
+  const t = getTask(taskId);
+  return run.fresh ? t?.freshRun?.sessionId : t?.sessionId;
 }
 
 /** The protected connectors (vault.ts) of the task's person, and for a Bot of its manager and team, for a session on
@@ -1596,9 +1678,9 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
       const more = [open.trim(), ...kept].filter(Boolean).join('\n\n');
       updateTask(task.id, { freshRun: { ...fr, input: [fr.input, more].filter(Boolean).join('\n\n') } });
     }
-    // The run's session is its own, on this provider: a follow-up (a card's answer) resumes it, also when the task's main
-    // session never ran or ran on another provider.
-    task = { ...task, sessionId: fr.sessionId, sessionProvider: fr.sessionId ? provider.id : null, lastUuid: fr.lastUuid, resumeAt: null, ...(fr.model && provider.kind === 'claude' ? { model: fr.model } : {}) };
+    // The run's session is its own, on the provider that started it: a follow-up (a card's answer) resumes it,
+    // also when the task's main session never ran or ran on another provider.
+    task = { ...task, sessionId: fr.sessionId, sessionProvider: fr.sessionId ? (fr.sessionProvider ?? provider.id) : null, lastUuid: fr.lastUuid, resumeAt: null, ...(fr.model && provider.kind === 'claude' ? { model: fr.model } : {}) };
   } else {
     if (runModel && provider.kind === 'claude') task = { ...task, model: runModel };
     // Messages no session read (a turn that found no usable account, `unreadTurn`): the agent reads them first, e.g. the
@@ -1622,7 +1704,11 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
   const messageBefore = message;
   // A session belongs to one provider. On another one the agent starts a new session with the conversation so far.
   if (fresh) {
-    // its own new session (or the one this run started)
+    if (!removed && task.sessionId && ((task.sessionProvider ?? provider.id) !== provider.id || foreignSession(task.sessionId, engineOf(provider)))) {
+      message = `[Taskdesk: this task moved to ${provider.name} (${task.model || 'default model'}). This is a new session; the conversation so far (oldest first, long parts cut):\n${transcript(task.id, HANDOVER_CHARS, fr.startedAt)}\n]\n\n${message}`;
+      updateTask(task.id, { freshRun: { ...fr, sessionId: null, sessionProvider: null, lastUuid: null } });
+      task = { ...task, sessionId: null, sessionProvider: null, lastUuid: null };
+    }
   } else if (task.lostSession) {
     // The session could not be resumed (afterTurn, SESSION_LOST), or Taskdesk reset it (a rewind or a manual compaction
     // on an engine without native checkpoints): a new session with the conversation so far (after a compaction its summary).
@@ -1748,7 +1834,7 @@ async function driveTurn(task: Task, run: Run, provider: Provider, go: () => Pro
     }
   } finally {
     // Also after a stop or an error (no result came): the next message's parent is the session's last entry.
-    if (run.lastUuid && can(engineOf(provider), 'rewind') && (run.fresh ? getTask(task.id)?.freshRun?.sessionId : getTask(task.id)?.sessionId)) saveSession(task.id, { lastUuid: run.lastUuid });
+    if (run.lastUuid && can(engineOf(provider), 'rewind') && runSessionId(task.id, run)) saveSession(task.id, { lastUuid: run.lastUuid });
     // Only this turn's own entry: a newer turn of the task (started while this one ended) keeps its own.
     if (running.get(task.id) === run) running.delete(task.id);
     clearTimeout(run.idleTimer);
@@ -2144,7 +2230,7 @@ async function readSession(task: Task, run: Run, provider: Provider, q: ReturnTy
     const ended = commandEnded(m);
     if (ended && promptDropped(task.id, run, ended)) closeWhenSettled(run);
     if (m.type === 'user' && 'isReplay' in m && m.isReplay && m.uuid) {
-      run.inbox.ack(m.uuid, { parentUuid: run.lastUuid, sessionId: m.session_id || (run.fresh ? getTask(task.id)?.freshRun?.sessionId : getTask(task.id)?.sessionId) || null });
+      run.inbox.ack(m.uuid, { parentUuid: run.lastUuid, sessionId: m.session_id || runSessionId(task.id, run) || null });
       run.lastUuid = m.uuid;
       // The rewind took effect: the message went in after the rewind point.
       if (!run.fresh && getTask(task.id)?.resumeAt) updateTask(task.id, { resumeAt: null, lastUuid: m.uuid });
@@ -2158,7 +2244,8 @@ async function readSession(task: Task, run: Run, provider: Provider, q: ReturnTy
     if (m.type === 'system' && m.subtype === 'init') {
       const note = (list: { name: string; status: string }[]) =>
         updateTask(task.id, { mcp: { rule: mcp.rule, limited: !!mcp.servers, servers: list.filter((x) => x.name !== 'taskdesk').map((x) => ({ name: x.name, status: x.status })) } });
-      if (!run.fresh) updateTask(task.id, { sessionProvider: provider.id, sessionPlace: place.id });
+      if (run.fresh) saveSession(task.id, { sessionProvider: provider.id });
+      else updateTask(task.id, { sessionProvider: provider.id, sessionPlace: place.id });
       note(m.mcp_servers);
       // The "/" menu of the reply box (web/slash.ts): the session's commands, skills included, with their texts.
       if (!run.fresh) {
@@ -2556,8 +2643,8 @@ async function runCodex(task: Task, run: Run, provider: Provider, message: strin
     if (run.abort.signal.aborted) return;
     const { metered, history } = await codexTurn(task, run, provider, message);
     if (!run.outcome.error && !run.outcome.limit && !run.abort.signal.aborted) {
-      await refreshCodexContext(task, provider, history);
-      const threadId = getTask(task.id)?.sessionId;
+      if (!run.fresh) await refreshCodexContext(task, provider, history);
+      const threadId = runSessionId(task.id, run);
       if (threadId && !task.incognito) {
         const turnId = await completedCodexTurn(task, provider, history, threadId, run.fresh || scheduledRuns.has(task.id) ? 'workflow' : 'task', { previous: parentId, metered });
         if (eventId && turnId) patchEvent(task.id, eventId, { codexPosition: { threadId, parentId, turnId } });
@@ -2621,8 +2708,8 @@ async function codexReattach(task: Task, run: Run, provider: Provider, snap: Rel
       if (!run.outcome.error && !run.outcome.limit) {
         // Older snapshots did not record the Codex home. Keep their existing account selection.
         const history = eng.home ? { owner: taskOwner(task), key: null, ...eng.home } : codexAccount(task, provider);
-        await refreshCodexContext(task, provider, history);
-        const threadId = getTask(task.id)?.sessionId;
+        if (!run.fresh) await refreshCodexContext(task, provider, history);
+        const threadId = runSessionId(task.id, run);
         if (threadId) await completedCodexTurn(task, provider, history, threadId, run.fresh || scheduledRuns.has(task.id) ? 'workflow' : 'task', { metered: eng.metered, replay: true });
       }
     } finally {
@@ -2740,7 +2827,7 @@ async function runLoopTurn(task: Task, run: Run, provider: Provider, message: st
       }
       // The same provider ran on Claude Code before (the setting changed): the new session hears the conversation.
       if (task.sessionId) message = `[Taskdesk: this task now runs on Taskdesk's own agent loop. This is a new session; the conversation so far (oldest first, long parts cut):\n${transcript(task.id, HANDOVER_CHARS)}\n]\n\n${message}`;
-      if (run.fresh) saveSession(task.id, { sessionId });
+      if (run.fresh) saveSession(task.id, { sessionId, sessionProvider: provider.id });
       else updateTask(task.id, { sessionId, sessionProvider: provider.id, sessionPlace: placeOf(task).id, reportedContext: undefined });
     }
     const tools = await loopTools(task, run);
@@ -2825,7 +2912,7 @@ const ENGINE_TURNS: Record<Engine, (task: Task, run: Run, provider: Provider, me
 function handleCodexEvent(taskId: string, provider: Provider, e: ThreadEvent, outcome: TurnOutcome, toolEvents: Map<string, string>) {
   if (e.type === 'thread.started') {
     if (running.get(taskId)?.fresh) {
-      saveSession(taskId, { sessionId: e.thread_id });
+      saveSession(taskId, { sessionId: e.thread_id, sessionProvider: provider.id });
       return;
     }
     const newSession = getTask(taskId)?.sessionId !== e.thread_id;
@@ -3100,7 +3187,7 @@ async function acpTurnEnd(task: Task, run: Run, provider: Provider, flavor: AcpF
   run.abort.signal.addEventListener('abort', stop, { once: true });
   try {
     const r = await body();
-    if (flavor === AGY && !run.parked) observeAntigravityTurn(task.owner, r?.usage?.totalTokens);
+    if (flavor === AGY && !run.parked) observeAntigravityTurn(task.owner, r?.usage?.totalTokens, task.id);
     t.updates.flush();
     run.outcome.lastText = t.updates.last;
     if (r.stopReason === 'cancelled' || run.abort.signal.aborted) run.outcome.aborted = !run.sendNow;
@@ -3266,7 +3353,7 @@ async function acpTurn(task: Task, run: Run, provider: Provider, message: string
       sess = await acp.request<AcpSession>('session/new', { cwd, mcpServers, ...meta });
       sessionId = sess.sessionId ?? null;
       if (!sessionId) throw new Error(`${flavor.name} started no session.`);
-      if (run.fresh) saveSession(task.id, { sessionId });
+      if (run.fresh) saveSession(task.id, { sessionId, sessionProvider: provider.id });
       else updateTask(task.id, { sessionId, sessionProvider: provider.id, sessionPlace: placeOf(task).id, reportedContext: undefined });
       if (spec && !incog) message = withInstructions(append, message);
     }
@@ -3390,7 +3477,7 @@ async function acpOneShot(task: Task, prompt: string, flavor: AcpFlavor, signal?
     }
     if (opts.small) for (const c of lowReasoningCalls(s, s.sessionId, flavor.spec ?? undefined)) await acp.request(c.method, c.params).catch(() => null);
     const r = await acp.request<AcpPromptResult>('session/prompt', { sessionId: s.sessionId, prompt: [{ type: 'text', text: prompt }] });
-    if (flavor === AGY) observeAntigravityTurn(task.owner, r?.usage?.totalTokens);
+    if (flavor === AGY) observeAntigravityTurn(task.owner, r?.usage?.totalTokens, task.id);
     await acp.request('session/close', { sessionId: s.sessionId }).catch(() => null);
     return text.trim();
   } finally {
@@ -3440,11 +3527,15 @@ export async function handleMcp(taskId: string, msg: { jsonrpc?: string; id?: st
  *  (it timed out or failed), as opposed to a hook that blocked the message on purpose. */
 export type PromptBlock = { kept: boolean; noVerdict: boolean; reason: string };
 
+const HOST_RECONNECTED = /SDK host reconnected before its prompt hook answered/i;
+
 export function promptBlock(m: unknown): PromptBlock | null {
   const s = m as { type?: string; subtype?: string; content?: unknown; prompt_submit_outcome?: { kind?: string; prompt_kept?: boolean } };
   if (s?.type !== 'system' || s.subtype !== 'informational' || !s.prompt_submit_outcome) return null;
   const o = s.prompt_submit_outcome;
-  return { kept: o.prompt_kept !== false, noVerdict: o.kind === 'no_verdict', reason: typeof s.content === 'string' ? s.content : '' };
+  const reason = typeof s.content === 'string' ? s.content : '';
+  // A reconnect of the SDK host (a service restart) is answered by Claude Code itself as a block; no hook refused it.
+  return { kept: o.prompt_kept !== false, noVerdict: o.kind === 'no_verdict' || HOST_RECONNECTED.test(reason), reason };
 }
 
 /** The uuid of a message Claude Code is done with (`command_lifecycle` completed or cancelled), or null. */
@@ -3479,7 +3570,10 @@ export function promptDropped(taskId: string, run: Pick<Run, 'inbox' | 'promptBl
     return true;
   }
   for (const id of p.evIds) patchEvent(taskId, id, { queued: false, sendingNow: false });
-  const why = block?.reason.replace(/^UserPromptSubmit operation blocked by hook:\s*/i, '').trim();
+  const why = block?.reason
+    .replace(/^UserPromptSubmit operation blocked by hook:\s*/i, '')
+    .replace(/\s*Send it again\.?\s*$/i, '')
+    .trim();
   addEvent(taskId, { kind: 'status', text: `The agent did not get your last message${why ? ` (${why})` : ''}. Send it again.` });
   return true;
 }
@@ -4000,12 +4094,22 @@ async function settleTurn(taskId: string, run: Run) {
     const until = outcome.limit.resetsAt ?? Date.now() + 3_600_000;
     // The Mac has one Claude login: it is out until the reset.
     if (claudeHit && !isServer()) providerLimits.mark(owner, 'claude', until);
+    let triedFallback = false;
     if (!claudeHit || !claudeReadyFor(owner)) {
+      triedFallback = true;
       if (from.kind !== 'claude') providerLimits.mark(owner, from.id, until);
       const to = transientFallback ?? await pickSubscription(task, from.id);
       if (newerStarted(taskId, run)) return;
+      const cur = getTask(taskId) ?? task;
+      // Moved back to its own provider while this limited turn ended (returnFromLimit): it goes on there, no move.
+      if ((cur.provider || 'claude') !== from.id && cur.status !== 'archived') {
+        const here = getProvider(cur.provider);
+        const text = `${from.name} ran out of quota (${outcome.limit.text.replace(/\.?$/, '')}). This task is back on ${here.name}. Continue where you stopped.`;
+        addEvent(taskId, { kind: 'user', text, by: 'system', mode: 'continue' });
+        await runTurn(cur, text, 'continue', 'system');
+        return;
+      }
       if (to) {
-        const cur = getTask(taskId) ?? task;
         const model = await modelOn(to, cur);
         const back = backOf(cur, from, to, from.kind === 'claude' && !isServer() ? until : undefined);
         updateTask(taskId, { provider: to.id === 'claude' ? undefined : to.id, model, limitResetsAt: null, limitFrom: back ?? null });
@@ -4025,7 +4129,12 @@ async function settleTurn(taskId: string, run: Run) {
     addEvent(taskId, { kind: 'status', text: noModel ? outcome.limit.text : `${outcome.limit.text} Switch the account or provider (⇧A) to go on.` });
     updateTask(taskId, { status: 'input', pending: 'limit', limitResetsAt: outcome.limit.resetsAt, limitLogin: loginFailed && !noModel, limitNoModel: noModel, limitSignedOut: !!outcome.limit.signedOut && !noModel });
     run.keepFresh = true;
-    if (onServerClaude && !outcome.limit.partial) resumeOnServerAccount();
+    if (onServerClaude && !outcome.limit.partial) {
+      resumeOnServerAccount();
+      // If claudeReadyFor(owner) flipped false between the check above and resumeOnServerAccount(), move to a fallback
+      // subscription right away instead of waiting for the 30 s tick().
+      if (!triedFallback && getTask(taskId)?.pending === 'limit' && !running.has(taskId) && !claudeReadyFor(owner)) void resumeOnFallback();
+    }
     return;
   }
   if (outcome.error && task.place === MAC_PLACE && macWentAway(outcome.error, macConnected(task.owner ?? null)) && waitForMac(taskId, task.owner ?? null)) return;
@@ -4086,7 +4195,7 @@ async function settleTurn(taskId: string, run: Run) {
     const lost = SESSION_LOST.test(outcome.error) || images !== null;
     if (lost) {
       const fr = getTask(taskId)?.freshRun;
-      if (run.fresh && fr) updateTask(taskId, { freshRun: { ...fr, sessionId: null, lastUuid: null } });
+      if (run.fresh && fr) updateTask(taskId, { freshRun: { ...fr, sessionId: null, sessionProvider: null, lastUuid: null } });
       else updateTask(taskId, { sessionId: null, lastUuid: null, resumeAt: null, lostSession: true });
     }
     const tries = (crashTries.get(taskId) ?? 0) + 1;
@@ -5757,7 +5866,7 @@ export function returnFromLimit(): number {
     const room = back.kind === 'claude' ? (isServer() ? claudeReadyFor(owner) : !!(t.limitFrom.until && Date.now() >= t.limitFrom.until)) : !providerLimits.limited(owner, back.id) && looksReady(back, owner);
     if (!room) continue;
     // updateTask can change `t` in place: read the model before limitFrom is cleared.
-    const model = t.limitFrom.model;
+    const model = fitModel(back, t.limitFrom.model);
     updateTask(t.id, { provider: back.id === 'claude' ? undefined : back.id, model, limitFrom: null });
     activity(t.id, 'provider', `Back on ${back.name}${model ? ` (${model})` : ''}: it has room again`);
     // It waited for a limit on the other provider too: it goes on now.

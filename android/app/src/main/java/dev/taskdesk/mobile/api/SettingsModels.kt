@@ -72,6 +72,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class SecretsPage(val secrets: List<SecretRow> = emptyList(), val devices: Boolean = false, val move: SecretMove? = null)
 @Serializable data class SecretSaved(val vault: String = "")
 @Serializable data class SecretChecked(val ok: Boolean? = null, val detail: String? = null)
+/** Keys › Show (POST /api/secrets/reveal): the value of a key that fills at once. */
+@Serializable data class SecretValue(val value: String = "")
 
 /** Settings › Webhooks (GET /api/webhooks, server/routes/webhooks.ts). The token is in `url` once, at creation. */
 @Serializable data class WebhookItem(

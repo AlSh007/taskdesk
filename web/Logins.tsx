@@ -16,7 +16,7 @@ import { RowMenu, rowMenuOpen, type Item } from './RowMenu.tsx';
 import { ConnectorCatalog, ConnectorLogo, type KeyAsk, type RowNote } from './ConnectorCatalog.tsx';
 import { CATALOG, byAgent, connectedAs, entryOf, newName as addedName, type CatalogEntry } from './connectorCatalog.ts';
 import { isTyping, inOverlay } from './typing.ts';
-import { Notice, Dot, Badge, Button, IconButton, Kbd, Segmented, SkeletonRows } from "./ui.tsx";
+import { Notice, Dot, Badge, Button, IconButton, Kbd, Segmented, Shimmer, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { t, uiLocale, useT } from './i18n.ts';
 import { SecretLink, openPasswords } from './secretlink.tsx';
@@ -691,7 +691,7 @@ export function Logins({
           {tr('Sign-ins come back to {url}, and nothing outside the server has reached it yet. If a sign-in ends on a page that does not load, open its port in the firewall in front of the server.', { url: data.signinAddress.url })}
         </Notice>
       )}
-      {busy === 'search' && <div className="mrow muted">{tr('Searching all connectors…')}</div>}
+      {busy === 'search' && <div className="mrow muted"><Shimmer>{tr('Searching all connectors…')}</Shimmer></div>}
       {data?.available && needsRows.length > 0 && (
         <div className="mgroup logins-needs" aria-label={tr('Needs you')}>
           <div className="mgroup-head" data-tip={tr("What does not work now: the sidebar's “A connector needs you” means these")}>

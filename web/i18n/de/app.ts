@@ -772,6 +772,8 @@ export const DE_APP: Record<string, string> = {
   'Export as Markdown': 'Als Markdown exportieren',
   'Title, folder, messages, cards and done summaries': 'Titel, Ordner, Nachrichten, Karten und Zusammenfassungen',
   'Exported as Markdown.': 'Als Markdown exportiert.',
+  'Exporting as Markdown…': 'Wird als Markdown exportiert…',
+  'Opening a side chat…': 'Nebenchat wird geöffnet…',
   'Could not export: {error}': 'Konnte nicht exportiert werden: {error}',
   '{tool} {n}': '{tool} {n}',
 };

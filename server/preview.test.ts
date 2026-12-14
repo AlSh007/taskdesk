@@ -148,6 +148,9 @@ test('pdf.js files are served under a known token only, and only the viewer’s 
   assert.equal((await get(`/preview/${token}/_taskdesk/pdfjs/build/pdf.worker.min.mjs`)).status, 200);
   assert.equal((await get(`/preview/${token}/_taskdesk/pdfjs/package.json`)).status, 404);
   assert.equal((await get(`/preview/${token}/_taskdesk/pdfjs/../../package.json`)).status, 404);
+  for (const name of ['constructor', '__proto__', 'toString']) {
+    assert.equal((await get(`/preview/${token}/_taskdesk/${name}/x`)).status, 404, name);
+  }
   assert.equal((await get(`/preview/AAAAAAAAAAAAAAAAAAAAAA/_taskdesk/pdfjs/build/pdf.min.mjs`)).status, 404);
 });
 

@@ -356,7 +356,8 @@ export function picks(text: string, n: number): number[] | null {
   return nums.length && nums.every((x) => x >= 1 && x <= n) ? nums : null;
 }
 
-/** An agent's issue text for GitHub (bugreport.ts `offerDraft`): its options are Send (`report-send`) and Not now. */
+/** An agent's issue text (bugreport.ts `offerDraft`): its options are GitHub (`report-send`), Email (`report-email`, while
+ *  sending is on) and Not now. */
 export const isDraftCard = (ev: AskEv) => !!ev.report && !ev.proposal && ev.options.some((o) => o.reply === 'report-send');
 
 /** The person's app language (Settings › App › Language) for the cards' own texts; English if the settings do not read. */
@@ -389,7 +390,8 @@ export function cardAsk(ev: AskEv, buttons = false, lang: Language = 'en', repea
     if (!repeat) lines.push('', ...opts.map((o, i) => `${i + 1}. ${o.label}${o.description ? ` – ${o.description}` : ''}`));
     const how = buttons ? 'Tap a choice' : 'Answer with a number';
     // A GitHub card is approved right here: the person's pick is the Send.
-    const hint = isDraftCard(ev) ? (buttons ? 'Tap Send to post it, Not now to drop it, or write what to change.' : 'Answer 1 to send it, 2 to drop it, or write what to change.') : ev.input ? `${how} or answer in your own words.` : ev.multi ? (buttons ? 'Tap one, or write several numbers (e.g. 1, 3).' : 'Answer with one or more numbers (e.g. 1, 3), or write.') : `${how}, or write.`;
+    const viaEmail = ev.options.some((o) => o.reply === 'report-email');
+    const hint = isDraftCard(ev) ? (buttons ? 'Tap how to report it or Not now, or write what to change.' : viaEmail ? 'Answer 1 for GitHub, 2 for email, 3 to drop it, or write what to change.' : 'Answer 1 to send it, 2 to drop it, or write what to change.') : ev.input ? `${how} or answer in your own words.` : ev.multi ? (buttons ? 'Tap one, or write several numbers (e.g. 1, 3).' : 'Answer with one or more numbers (e.g. 1, 3), or write.') : `${how}, or write.`;
     lines.push('', `_${tr(hint)}_`);
   }
   for (const c of ev.commands ?? []) lines.push('', `▶ ${c.label}:`, '```\n' + c.command + '\n```');

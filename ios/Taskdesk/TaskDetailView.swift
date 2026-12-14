@@ -375,9 +375,9 @@ struct TaskChat: View {
             }
             .background(Palette.bg)
             .scrollDismissesKeyboard(.interactively)
-            // Once, after the first layout: the newest part (the card's top when the card is taller than the screen),
-            // without animation.
-            .onAppear { DispatchQueue.main.async { scrollToNewest(proxy) } }
+            // Once, after the first layout: the very bottom, also under a tall card, without animation. Opened higher
+            // up, the chat counted as scrolled up and every new message showed the pill.
+            .onAppear { DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) } }
             .onChange(of: ScrollTrigger(rows: allRows.count, dock: dockIds, working: isWorking, sent: model.sent, loaded: loaded)) { old, new in
                 autoScroll(proxy, from: old, to: new)
             }
@@ -860,7 +860,8 @@ struct TaskChat: View {
         let mine = new.sent != old.sent
         let wasEmpty = old.rows == 0
         guard mine || wasEmpty || layout.atNewest(card: !old.dock.isEmpty) else { return }
-        if wasEmpty || (old.loaded != new.loaded && !mine) { scrollToNewest(proxy); return }
+        // Opening the chat (its first rows, or the load over the saved copy): the very bottom, like onAppear.
+        if wasEmpty || (old.loaded != new.loaded && !mine) { proxy.scrollTo("bottom", anchor: .bottom); return }
         // A new card is laid out first (its height decides where to go).
         if !new.dock.isEmpty, new.dock != old.dock {
             DispatchQueue.main.async { withAnimation { scrollToNewest(proxy) } }

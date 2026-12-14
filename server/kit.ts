@@ -210,6 +210,8 @@ export async function gatewayStatus(person: KitPerson): Promise<GatewayStatus> {
       ...(c.loginable === true ? { loginable: true } : {}),
       ...(str(c.signedInAt) ? { signedInAt: str(c.signedInAt) } : {}),
       ...(typeof c.maxAgeDays === 'number' && c.maxAgeDays > 0 ? { maxAgeDays: c.maxAgeDays } : {}),
+      ...(c.sealed === true ? { sealed: true } : {}),
+      ...(c.clear === true ? { clear: true } : {}),
     })),
   };
 }

@@ -22,14 +22,14 @@ import { WebSocket } from 'ws';
 import { relayPasskey } from './macbrowser.ts';
 import { hasLoginsHelper, loginsAskHere, loginsDismissHere, loginsKeyFile, loginsKeyForPairing, registerHere, shareHere, canBindHere, refreshBind } from './loginsmac.ts';
 import { dismissAsk, onAsk, onChange, onRead, doneFile, onRun, setConfig, startItems, syncNow, tokensFile, shareWithPhone, configDue, trustedLoginsKey, forgetVault, changeable } from './macitemlogins.ts';
-import { channelServer, meshHeaders, refusePrivatePath } from './private.ts';
+import { channelServer, meshChromePort, meshHeaders, refusePrivatePath } from './private.ts';
 import { ACTIONS, actionArgv, checkAction } from './macactions.ts';
 import { availableMb } from './places.ts';
 import { setChannelBusy } from './awake.ts';
 import { isToolSpawn, Leases } from './awakelease.ts';
 import { lastSystem } from './system.ts';
 import { pkgVersion, running } from './serverversion.ts';
-import { computerChannel } from './serverupdate.ts';
+import { channelOf, computerChannel, setComputerChannel } from './serverupdate.ts';
 import { addGrant, allowed, askHere, dismissHere, forgetPhoneHere, guardFile, guardInfo, hasHelper, pair, pairBegin, revokeGrant, setGuardHere, unpair } from './macguardmac.ts';
 
 /** The same file: real paths (links resolved, also of a file not there yet), case-insensitive like APFS on the Mac. */
@@ -54,6 +54,15 @@ const OUTPUT_MAX = 20_000;
 const FILE_MAX = 200_000;
 const REPO = path.resolve(import.meta.dirname, '..');
 const KIT_BIN = path.join(REPO, 'kit', 'bin');
+
+/** Sets this computer's update channel (asked over the channel); a checkout run by hand has none and keeps it so. */
+export function channelHere(input: unknown): { ok: true; channel: string } | { ok: false; error: string } {
+  const channel = channelOf(input);
+  if (!channel) return { ok: false, error: 'channel must be stable, beta or edge' };
+  if (!computerChannel()) return { ok: false, error: 'This computer does not update itself (no update channel): it runs a checkout by hand.' };
+  setComputerChannel(channel);
+  return { ok: true, channel: computerChannel() ?? channel };
+}
 
 /** ws(s)://host/macchannel for the server address. */
 export { channelServer };
@@ -246,6 +255,12 @@ export function stopMacAgent() {
   status.state = 'off';
 }
 
+/** The Mac app's Chrome relay port on the Taskdesk network, for the hello and stats (private.ts meshChromePort). */
+const chromePortHere = (server: string) => {
+  const port = meshChromePort(server);
+  return port ? { chromePort: port } : {};
+};
+
 function connect(server: string) {
   status.state = 'connecting';
   // A server on the Taskdesk network: through the Mac app's proxy, with its secret (private.ts meshHeaders).
@@ -271,8 +286,8 @@ function connect(server: string) {
     status.error = null;
     // caps "spawn": this Mac runs whole task sessions for the server (procs below). "logins-bind": the logins helper
     // here is the signed bundle (asked first, at most 3 s).
-    void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: ['spawn', 'resume', 'mcp-relay', 'passkey', 'guard', 'guard-ask', 'guard-pair2', 'logins-ask', 'items', ...(hasHelper() ? ['guard-set'] : []), ...(hasLoginsHelper() ? ['logins-key', 'logins-share'] : []), ...(canBindHere() ? ['logins-bind'] : [])], guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere() }));
-    stats = setInterval(() => send({ t: 'stats', ...machine(), claude: claudeHere() }), 60_000);
+    void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: ['spawn', 'resume', 'mcp-relay', 'passkey', 'guard', 'guard-ask', 'guard-pair2', 'logins-ask', 'items', 'update-channel', ...(hasHelper() ? ['guard-set'] : []), ...(hasLoginsHelper() ? ['logins-key', 'logins-share'] : []), ...(canBindHere() ? ['logins-bind'] : [])], guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere(), ...chromePortHere(server) }));
+    stats = setInterval(() => send({ t: 'stats', ...machine(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...chromePortHere(server) }), 60_000);
     stats.unref();
   });
   sock.on('message', (raw) => {
@@ -318,6 +333,10 @@ function connect(server: string) {
       const id = m.id;
       void (m.t === 'guard-set' ? setGuardHere((m as { on?: unknown }).on) : forgetPhoneHere()).then((r) => send({ t: 'guard-result', id, ...r, guard: guardInfo() }));
     }
+    // The person picked this computer's own update channel on their phone or the web (POST /api/mac/update-channel):
+    // the file update-mac.sh follows, like POST /api/update-channel here. Not a job: no command runs, it only picks
+    // which of the releases of this install's own origin comes next.
+    else if (m.t === 'update-channel' && typeof m.id === 'string') send({ t: 'guard-result', id: m.id, ...channelHere((m as { channel?: unknown }).channel) });
     // Asked here too (Touch ID): the open request, and its end when the iPhone answered first.
     else if (m.t === 'guard-ask') {
       askHere(m as Parameters<typeof askHere>[0], (a) => sendNow({ t: 'guard-local', ...a }));

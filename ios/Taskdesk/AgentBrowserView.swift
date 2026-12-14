@@ -207,6 +207,11 @@ struct YourChromeSection: View {
     @State private var busy = false
     @State private var note: (ok: Bool, text: String)?
     @State private var confirmDisconnect = false
+    /// The connect code made last (Connect), shown until Chrome is connected.
+    @State private var offer: ChromeBridgeOffer?
+    /// After a Developer install: the folder on the computer and whether Chrome opened there.
+    @State private var steps: ChromeBridgeInstall?
+    @State private var copied = false
     private typealias B = SettingsTree.Browser
 
     var body: some View {
@@ -226,29 +231,64 @@ struct YourChromeSection: View {
         }
         .confirmationDialog(tr("Disconnect Chrome"), isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button(tr("Disconnect Chrome"), role: .destructive) { Task { await disconnectChrome() } }
-        } message: { Text(tr("Agents can no longer use your Chrome. Connect it again in Taskdesk on your computer.")) }
+        } message: { Text(tr("Agents can no longer use your Chrome. Connect it again with Connect.")) }
         .task { await load() }
     }
 
-    /// Your Chrome (web ChromeBridgeRow): its state, and Reload and Disconnect while it is connected.
+    /// Your Chrome (web ChromeBridgeRow): its state; while it is not connected Connect (a one-time code to paste into
+    /// the extension on the computer) and Developer install on the paired computer; while it is connected Update & reload
+    /// extension (on the computer), Reload extension and Disconnect Chrome. Add to Chrome and the .zip download stay on
+    /// the computer's app: both are for the browser there.
     @ViewBuilder private var chromeRow: some View {
+        let connected = chrome?.connected == true
+        let online = chrome?.macOnline == true
         VStack(alignment: .leading, spacing: 6) {
             LabeledContent(tr(B.yourChrome)) {
-                Text(chromeText).foregroundStyle(chrome?.connected == true ? Color.green : .secondary)
+                Text(chromeText).foregroundStyle(connected ? Color.green : .secondary)
             }
             if let c = chrome, c.connected, let claims = c.claims, !claims.isEmpty {
                 Text(tr("In use: {list}", ["list": claims.map { c in (c.label ?? c.cid ?? "") + (c.title.map { t in " (\(t))" } ?? "") }.joined(separator: " · ")])) // i18n-ignore
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if chrome?.connected == true {
+            if connected {
                 HStack {
+                    if online { Button(tr("Update & reload extension")) { Task { await installChrome() } }.buttonStyle(.bordered) }
                     Button(tr("Reload extension")) { Task { await reloadChrome() } }.buttonStyle(.bordered)
-                    Button(tr("Disconnect Chrome"), role: .destructive) { confirmDisconnect = true }.buttonStyle(.bordered)
                 }
                 .disabled(busy)
+                Button(tr("Disconnect Chrome"), role: .destructive) { confirmDisconnect = true }.buttonStyle(.bordered).disabled(busy)
             } else if chrome != nil {
-                Text(tr("Lets agents use your real Chrome tabs in the background. Connect it in Taskdesk on your computer: Settings › Agent browser › Your Chrome."))
+                Text(tr("Lets agents see and drive your real Chrome tabs in the background through browser_mac (several agents at once, per-tab claims, never steals focus)."))
                     .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button(tr("Connect")) { Task { await connectCode() } }.buttonStyle(.borderedProminent)
+                    if online { Button(tr("Developer install on your computer")) { Task { await installChrome() } }.buttonStyle(.bordered) }
+                }
+                .disabled(busy)
+                if let o = offer {
+                    Text(tr((chrome?.storeUrl ?? o.storeUrl ?? "").isEmpty
+                        ? "Install the Taskdesk extension, click its button in Chrome's toolbar and paste this code (valid 10 minutes, once):"
+                        : "Click the Taskdesk button in Chrome's toolbar and paste this code (valid 10 minutes, once):"))
+                        .font(.caption)
+                    HStack(alignment: .top) {
+                        Text(verbatim: o.pasteCode).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
+                        Spacer(minLength: 4)
+                        Button {
+                            UIPasteboard.general.string = o.pasteCode
+                            copied = true
+                            Task { try? await Task.sleep(nanoseconds: 1_800_000_000); copied = false }
+                        } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc") } // i18n-ignore: symbol names
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(tr(copied ? "Copied" : "Copy connect code"))
+                    }
+                }
+                if let st = steps {
+                    Text(tr(st.openedChrome == true
+                        ? "Extension ready. In the Chrome window that opened: 1) switch on Developer mode (top right), 2) drag the chrome-extension folder from Finder onto the page (or click Load unpacked)."
+                        : "Extension files written. Open chrome://extensions in Chrome, switch on Developer mode (top right), and click Load unpacked on:"))
+                        .font(.caption)
+                    if st.openedChrome != true, let dir = st.dir { Text(verbatim: dir).font(.caption.monospaced()).textSelection(.enabled) }
+                }
             }
         }
         .padding(.vertical, 2)
@@ -290,13 +330,45 @@ struct YourChromeSection: View {
         chrome = try? await api.chromeBridge()
     }
 
+    /// Connect (web `connectCode`): a new one-time code each time; the old one ends.
+    private func connectCode() async {
+        guard let api = store.api else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            offer = try await api.chromeBridgeCode()
+            steps = nil
+            note = nil
+        } catch { note = (false, error.localizedDescription) }
+    }
+
+    /// Developer install, or Update & reload while connected (web `install`): the paired computer writes the extension.
+    private func installChrome() async {
+        guard let api = store.api else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let r = try await api.chromeBridgeInstall()
+            if r.reloaded == true {
+                note = (true, tr("Extension updated and reloaded in Chrome."))
+            } else {
+                steps = r
+                offer = nil
+                note = nil
+            }
+        } catch { note = (false, error.localizedDescription) }
+        chrome = try? await api.chromeBridge()
+    }
+
     private func disconnectChrome() async {
         guard let api = store.api else { return }
         busy = true
         defer { busy = false }
         do {
             try await api.chromeBridgeRotate()
-            note = (true, tr("Chrome is disconnected. Connect it again in Taskdesk on your computer."))
+            offer = nil
+            steps = nil
+            note = (true, tr("Disconnected and rotated the token. Click Connect to link again."))
         } catch { note = (false, error.localizedDescription) }
         chrome = try? await api.chromeBridge()
     }

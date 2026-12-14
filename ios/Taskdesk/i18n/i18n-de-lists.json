@@ -499,6 +499,5 @@
  "400k is cheaper and faster per request, 1M keeps more context and uses more of the limits. On all your devices.": "400k ist pro Anfrage günstiger und schneller, 1M behält mehr Kontext und braucht mehr vom Limit. Auf allen deinen Geräten.",
  "Reopen New task to recover the saved draft.": "Öffne „Neue Aufgabe“ erneut, um den gespeicherten Entwurf wiederherzustellen.",
  "Send or clear this draft, then reopen New task to recover the previous one.": "Sende oder lösche diesen Entwurf und öffne „Neue Aufgabe“ erneut, um den vorherigen Entwurf wiederherzustellen.",
- "Language: on all your devices.": "Sprache: auf allen deinen Geräten.",
- "Links open in your browser or above the chat; hold a link to open it the other way once. This device only.": "Links öffnen sich in deinem Browser oder über dem Chat; halte einen Link gedrückt, um ihn einmal auf die andere Art zu öffnen. Nur dieses Gerät."
+ "Language: on all your devices.": "Sprache: auf allen deinen Geräten."
 }

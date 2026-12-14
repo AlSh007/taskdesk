@@ -434,6 +434,8 @@ export const DE_SERVER: Record<string, string> = {
   'Answer with a number, or write.': 'Antworte mit einer Zahl oder schreib.',
   'Answer 1 to send it, 2 to drop it, or write what to change.': 'Antworte 1, um es abzuschicken, 2, um es zu verwerfen, oder schreib, was du ändern willst.',
   'Tap Send to post it, Not now to drop it, or write what to change.': 'Tippe auf Send, um es zu posten, auf Not now, um es zu verwerfen, oder schreib, was du ändern willst.',
+  'Tap how to report it or Not now, or write what to change.': 'Tippe, wie du es melden willst, oder auf Not now, oder schreib, was du ändern willst.',
+  'Answer 1 for GitHub, 2 for email, 3 to drop it, or write what to change.': 'Antworte 1 für GitHub, 2 für E-Mail, 3, um es zu verwerfen, oder schreib, was du ändern willst.',
   'Commands run from the Taskdesk app.': 'Befehle laufen aus der Taskdesk-App.',
   'A passkey approval waits in the Taskdesk app.': 'Eine Passkey-Freigabe wartet in der Taskdesk-App.',
   '{label} waits in the Taskdesk app.': '{label} wartet in der Taskdesk-App.',

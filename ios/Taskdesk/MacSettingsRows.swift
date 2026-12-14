@@ -29,7 +29,17 @@ struct ChromeBridgeInfo: Decodable {
     var extensionVersion: String?
     var tabCount: Int?
     var claims: [Claim]?
+    /// The paired computer is online (Developer install and Update & reload run there).
+    var macOnline: Bool?
+    /// The extension in the Chrome Web Store (empty until it is published).
+    var storeUrl: String?
 }
+
+/// POST /api/chromebridge/code: a one-time connect code (10 minutes, once) to paste into the extension on the computer.
+struct ChromeBridgeOffer: Decodable { var pasteCode: String; var storeUrl: String? }
+
+/// POST /api/chromebridge/install: the extension written on the person's computer (and reloaded when it was connected).
+struct ChromeBridgeInstall: Decodable { var dir: String?; var openedChrome: Bool?; var reloaded: Bool? }
 
 /// Import from your computer (GET /api/import-computer): the paired computer, what a scan found, the last results.
 struct ImportComputerState: Decodable {
@@ -63,6 +73,14 @@ extension API {
     func chromeBridgeReload() async throws -> Bool {
         struct R: Decodable { var ok: Bool }
         return try JSONDecoder().decode(R.self, from: await send("/api/chromebridge/reload", method: "POST", body: [:], timeout: 20)).ok
+    }
+    /// Connect: a one-time code the extension on the computer takes (POST /api/chromebridge/code).
+    func chromeBridgeCode() async throws -> ChromeBridgeOffer {
+        try JSONDecoder().decode(ChromeBridgeOffer.self, from: await send("/api/chromebridge/code", method: "POST", body: [:], timeout: 20))
+    }
+    /// Developer install, or Update & reload while connected: the paired computer writes the extension's files.
+    func chromeBridgeInstall() async throws -> ChromeBridgeInstall {
+        try JSONDecoder().decode(ChromeBridgeInstall.self, from: await send("/api/chromebridge/install", method: "POST", body: [:], timeout: 40))
     }
     /// Disconnect: a new token, so the extension must be connected again on the computer.
     func chromeBridgeRotate() async throws {
