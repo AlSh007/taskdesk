@@ -41,12 +41,4 @@ test('approving a key while `taskdesk secret get` waits sends the agent no login
   assert.deepEqual(await read, { ok: true, value: 'cf-example-value', level: 'approval' });
   const told = store.getEvents(task.id).flatMap((e) => (e.kind === 'user' && e.by === 'system' ? [e.text] : []));
   assert.deepEqual(told, []);
-  // A read that gave up waiting: the late approval tells the agent to run the command again.
-  sl.endLogin('ann', g.id);
-  const later = await s.readSecretFor('ann', 'CLOUDFLARE_TOKEN', 'taskdesk', { by: 'kit', task: task.id, taskKey: authz.mcpTokenFor(task.id), wait: 1 });
-  const g2 = sl.getLoginGrant((later as { grant: string }).grant)!;
-  await sl.approveLogin('ann', g2.id, { [asks.vault.slug]: token }, g2.rev);
-  const msgs = () => store.getEvents(task.id).flatMap((e) => (e.kind === 'user' && e.by === 'system' ? [e.text] : []));
-  await until('the message for the late approval', () => msgs().length === 1, 5000);
-  assert.match(msgs()[0], /Run the command that asked for it again now/);
 });

@@ -1561,10 +1561,14 @@ function wake(id: string) {
   for (const fn of waiters.get(id) ?? []) fn();
   waiters.delete(id);
 }
+/** Requests a call is waiting on right now: the decision is that call's result, so tools.ts sends no message. */
+const waited = new Map<string, number>();
+export const loginWaited = (id: string) => waited.has(id);
 export function waitForLogin(id: string, ms: number): Promise<LoginGrant | undefined> {
   const g = getLoginGrant(id);
   if (!g || (g.state !== 'pending' && g.state !== 'approving')) return Promise.resolve(g);
-  return new Promise((resolve) => {
+  waited.set(id, (waited.get(id) ?? 0) + 1);
+  return new Promise<LoginGrant | undefined>((resolve) => {
     const done = () => {
       clearTimeout(t);
       waiters.get(id)?.delete(done);
@@ -1574,6 +1578,11 @@ export function waitForLogin(id: string, ms: number): Promise<LoginGrant | undef
     t.unref?.();
     if (!waiters.has(id)) waiters.set(id, new Set());
     waiters.get(id)!.add(done);
+  }).finally(() => {
+    // After the change's listeners ran (wake comes before tell), so they still see the call waiting.
+    const n = (waited.get(id) ?? 1) - 1;
+    if (n) waited.set(id, n);
+    else waited.delete(id);
   });
 }
 

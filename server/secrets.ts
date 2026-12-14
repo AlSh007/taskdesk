@@ -172,14 +172,7 @@ export async function readSecretFor(person: string, name: string, service: strin
   } catch (e) {
     return { ok: false, why: 'error', message: (e as Error).message };
   }
-  if (who.wait) {
-    keyWaits.add(g.id);
-    try {
-      await waitForLogin(g.id, who.wait);
-    } finally {
-      keyWaits.delete(g.id);
-    }
-  }
+  if (who.wait) await waitForLogin(g.id, who.wait);
   const now = getLoginGrant(g.id);
   if (now?.state === 'active') {
     const value = activeSecretValue(task.id, v.slug, f.item.id);
@@ -192,10 +185,6 @@ export async function readSecretFor(person: string, name: string, service: strin
   if (now?.state === 'ended' || now?.state === 'expired') return { ok: false, why: 'error', message: now.error ?? `The approval for ${name} ended.`, grant: g.id };
   return { ok: false, why: 'asks', message: `${name} asks the person first: Taskdesk sent the request to their phone and computer. Run the same command again once they approved.`, grant: g.id };
 }
-
-/** Key requests a read is waiting on right now: the decision is that read's result, no message to the agent (tools.ts). */
-const keyWaits = new Set<string>();
-export const keyWaited = (id: string) => keyWaits.has(id);
 
 /** Notes a use (metadata only), at most once a minute per secret. */
 function use(person: string, f: Found, by: string, task?: { id: string; title?: string }) {

@@ -16,7 +16,6 @@ import { fileTarget, previewUrlFor } from './preview.ts';
 import { widgetPreview } from './widgetpreview.ts';
 import { createShare, deleteShare, shareDeepLink, sharePath } from './meshshare.ts';
 import { getProvider } from './providers.ts';
-import { keyWaited } from './secrets.ts';
 import type http from 'node:http';
 import { Readable } from 'node:stream';
 import fs from 'node:fs';
@@ -57,8 +56,8 @@ import { type Grant, accountLabel, allAccountsOf, grantWaited, onGrantChange, wa
 import { askAhead, taskVaults } from './vaultmcp.ts';
 import { type MacGrant, macGrantWaited, onMacGrantChange } from './macguard.ts';
 import { notifyVault } from './push.ts';
-import { type LoginGrant, getLoginGrant, hasVaults, onLoginGrantChange, vaultsOf } from './sitelogins.ts';
-import { cardFill, cardList, loginFill, loginChange, loginList, loginWaited, endedText } from './loginflow.ts';
+import { type LoginGrant, getLoginGrant, hasVaults, loginWaited, onLoginGrantChange, vaultsOf } from './sitelogins.ts';
+import { cardFill, cardList, loginFill, loginChange, loginList, endedText } from './loginflow.ts';
 import { getSms, onSmsChange } from './smscode.ts';
 import { smsCode, smsWaited } from './smsflow.ts';
 import { openPrs, prRefs } from './prcheck.ts';
@@ -1654,7 +1653,7 @@ onLoginGrantChange((g, change) => {
   }
   if (g.kind === 'secret') {
     // A key (`taskdesk secret get`): a read that waits gets the decision itself; otherwise the command runs again.
-    if (!keyWaited(g.id) && (g.state === 'active' || g.state === 'denied')) void send(g.taskId, g.state === 'active' ? `[Taskdesk: ${name} approved ${sitesText(g)} for this task. Run the command that asked for it again now.]` : `[Taskdesk: ${name} said no to ${sitesText(g)} for this task. Do not try another way to get it.]`, 'continue', 'system');
+    if (!loginWaited(g.id) && (g.state === 'active' || g.state === 'denied')) void send(g.taskId, g.state === 'active' ? `[Taskdesk: ${name} approved ${sitesText(g)} for this task. Run the command that asked for it again now.]` : `[Taskdesk: ${name} said no to ${sitesText(g)} for this task. Do not try another way to get it.]`, 'continue', 'system');
     return;
   }
   if (!loginWaited(g.id) && (g.state === 'active' || g.state === 'denied'))
