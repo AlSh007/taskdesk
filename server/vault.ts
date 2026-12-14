@@ -628,11 +628,23 @@ function wake(grantId: string) {
   waiters.delete(grantId);
 }
 
+/** Requests a tool call waits for right now (a tool call of the connector, `protected_access`): their decision comes
+ *  back as that call's result, so the agent gets no message about it (tools.ts). How many calls wait, per request. */
+const waiting = new Map<string, number>();
+export const grantWaited = (grantId: string) => waiting.has(grantId);
+
 /** Waits until the request is decided or `ms` passed; returns the grant as it is then. */
 export function waitFor(grantId: string, ms: number): Promise<Grant | undefined> {
   const g = getGrant(grantId);
   if (!g || g.state !== 'pending') return Promise.resolve(g);
-  return new Promise((resolve) => {
+  waiting.set(grantId, (waiting.get(grantId) ?? 0) + 1);
+  // Counted until after the decision's listener ran (it runs right after `wake`, before this settles).
+  const unwait = () => {
+    const n = (waiting.get(grantId) ?? 1) - 1;
+    if (n > 0) waiting.set(grantId, n);
+    else waiting.delete(grantId);
+  };
+  return new Promise<Grant | undefined>((resolve) => {
     const done = () => {
       clearTimeout(t);
       waiters.get(grantId)?.delete(done);
@@ -642,7 +654,7 @@ export function waitFor(grantId: string, ms: number): Promise<Grant | undefined>
     t.unref?.();
     if (!waiters.has(grantId)) waiters.set(grantId, new Set());
     waiters.get(grantId)!.add(done);
-  });
+  }).finally(unwait);
 }
 
 /** The access of an active grant, for the gateway call (never logged, never returned to anyone else). */
