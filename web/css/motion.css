@@ -22,7 +22,9 @@
   .td-shimmer, .td-shimmer-text, [data-slot=button][aria-busy=true] > .btn-label, .td-enter, .td-pop, .skeleton-rows div, .skeleton-lines div { animation: none; }
   .td-shimmer-text, [data-slot=button][aria-busy=true] > .btn-label { -webkit-text-fill-color: currentColor; background: none; }
 }
-/* Settings group and QR placeholders while async data loads. */
+/* Settings group, lazy page and QR placeholders while async data loads. */
+.lazy-page { display: flex; flex-direction: column; gap: var(--space-4); }
+.lazy-page-title { width: 160px; height: 22px; border-radius: var(--radius-2xs); }
 .set-skel { padding: 12px 14px; }
 .set-skel-val { width: 132px; height: 14px; border-radius: var(--radius-2xs); }
 .pair-qr-skel { width: 180px; height: 180px; border-radius: var(--radius-sm); }

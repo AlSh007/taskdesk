@@ -1707,7 +1707,7 @@ label.set-row { cursor: pointer; }
 @media (max-width: 700px) {
   .phone .md, .phone .msg-user { font-size: var(--fs-base); }
   .phone .md { line-height: 24px; }
-  .btn kbd { display: none; }
+  .btn:not(.kb-key) kbd { display: none; }
 }
 
 /* Setup checklist marks and steps (web/SetupChecklist.tsx) */

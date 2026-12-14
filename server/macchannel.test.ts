@@ -470,6 +470,29 @@ test('pairing step 1: the Mac’s nonce and logins key reach the iPhone through 
   assert.ok('loginsKey' in r, 'the logins key (null without a helper) is passed on');
 });
 
+test('the person picks the paired computer’s own update channel; the computer writes it itself', async () => {
+  await until('mac connected', () => mc.macHasCap('ann', 'update-channel'));
+  const file = path.join(data, 'update-channel');
+  fs.rmSync(file, { force: true });
+  const id = mc.macStatus('ann').macs[0].id;
+  // A checkout run by hand has no channel: it stays so.
+  const none = await mc.setChannelOn('ann', id, 'beta');
+  assert.equal(none.ok, false);
+  assert.match(!none.ok ? none.error : '', /checkout by hand/);
+  fs.writeFileSync(file, 'stable\n');
+  const r = await mc.setChannelOn('ann', id, 'beta');
+  assert.deepEqual(r, { ok: true, channel: 'beta' });
+  assert.equal(fs.readFileSync(file, 'utf8').trim(), 'beta');
+  assert.equal(mc.macStatus('ann').macs[0].info?.channel, 'beta');
+  // Versions lists a Mac's service by its hello (a Windows or Linux computer is its desktop app, which reports itself).
+  const { seenDevices } = await import('./devices.ts');
+  if (process.platform === 'darwin') assert.equal(seenDevices('ann').find((d) => d.kind === 'computer' && d.id === id)?.channel, 'beta');
+  // Another person's computer is not reached.
+  const other = await mc.setChannelOn('bob', id, 'edge');
+  assert.equal(other.ok, false);
+  fs.rmSync(file, { force: true });
+});
+
 test('the Mac guard state in the hello: off and unpaired here; without the Touch ID helper the server cannot even ask to switch it', async () => {
   await until('mac connected', () => mc.macConnected('ann'));
   const g = mc.macGuardOf('ann');

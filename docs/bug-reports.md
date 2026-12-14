@@ -3,8 +3,17 @@
 People report bugs and ideas to the Taskdesk team from every client, in a few seconds, and Taskdesk offers it by itself
 when it hits an error. Same feature on the web, the desktop app (Mac, Windows, Linux), the iPhone and Android.
 
-**GitHub is the preferred way.** "Take it to GitHub" in the report sheet or "Report it" on an error card starts a
-report task with the masked report and the person's notes. The agent helps sign in when needed, checks for duplicates,
+**Two ways, both without a fork:** **Report it (via GitHub)** and **Report it (via Email)**, on the error card, the
+agent's draft card and the report sheet. The error card's options are, in this order: Report it (via GitHub), Report it
+(via Email), Show me how the report will look first, Not now (Never ask in its ⋯ menu). Via Email the report goes to
+the team's receiver (`TASKDESK_REPORT_URL`), which mails each report with its whole description to
+**support@taskdesk.dev** (Reply-To the person's contact address); the person needs no mail account in Taskdesk. While
+the receiver does not answer, Taskdesk keeps the report and tries again every hour for 7 days. When sending is off
+(`TASKDESK_REPORT_URL=off`) the email option is not offered. The report sheet always also has **Copy report** and
+**Open a prefilled GitHub issue in my browser** (the preview's `issue`: title, Markdown body and GitHub's new-issue
+address, built from the masked report): the way out when neither the agent's issue nor the email can go.
+
+"Report it (via GitHub)" starts a report task with the masked report and the person's notes. The agent helps sign in when needed, checks for duplicates,
 and prepares an issue with reproduction steps, expected and actual behavior, versions and relevant masked errors.
 The person reviews the issue text before it is posted. If the issue already exists, they can review a comment with
 new information. The report task finishes with the link. Code contributions use the separate workflow in
@@ -26,8 +35,9 @@ below do not change. Details: [care.md, "Report upstream"](care.md#4-report-upst
 - The report sheet: Bug or Idea, a text field ("What happened?"), an optional email for a reply, and switches for what
   goes along, all on at first: Screenshot (taken when the sheet opened, the sheet itself not in it), Versions and system,
   Errors and logs, This task's steps (only when opened from a task). "See what is sent" shows the exact JSON
-  (`POST /api/bug-reports/preview`). Send. A toast says "Sent to the Taskdesk team" or "Kept: Taskdesk sends it when
-  the team's server answers".
+  (`POST /api/bug-reports/preview`). Report it (via GitHub), Report it (via Email), Copy report and Open a prefilled
+  GitHub issue in my browser. A toast says "Sent to the Taskdesk team" or "Kept: Taskdesk sends it when the team's
+  server answers".
 - **Offers** (a card in the task): when a turn ends in an error (not limits, sign-ins, an offline computer), or the
   orchestrator sees Taskdesk itself misbehave (its JSON field `bug`), the task gets the card "Report this error to the
   Taskdesk team?" with Report it / See it first / Not now, and Send privately (only while sending is on) and Never ask in its ⋯ menu
@@ -62,7 +72,7 @@ below do not change. Details: [care.md, "Report upstream"](care.md#4-report-upst
 | Call | Body / answer |
 | --- | --- |
 | `GET /api/bug-reports` | `{sending, offers, repo, github (the person's GitHub login or null), reports: [{id, at, kind, source, status ('github' when taken there), text, summary, task, githubTask}]}` |
-| `POST /api/bug-reports/preview` | input below → `{report, sending}` (screenshot as `[image, N KB]`) |
+| `POST /api/bug-reports/preview` | input below → `{report, sending, issue: {title, body, url}}` (screenshot as `[image, N KB]`; `issue`: the report as a GitHub issue for Copy report and the prefilled new-issue address) |
 | `POST /api/bug-reports` | input below + `contact?`, `offer?` → `{id, status, error}`; the person only, 10 an hour |
 | `POST /api/bug-reports/github` | input below + `offer?` → `{ok, task}`: the new task that takes it to GitHub; the person only |
 | `GET /api/bug-reports/<id>` | an offered report of the person: `{id, status, task, report}` |

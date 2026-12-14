@@ -1121,6 +1121,23 @@ class Store(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The fallback (Copy report, Open a prefilled GitHub issue): the report as an issue, built and masked by the server. */
+    fun bugIssue(form: BugReports.Form, done: (title: String, body: String, url: String) -> Unit) {
+        val p = pairing.value ?: return
+        val sheet = bugSheet.value ?: return
+        viewModelScope.launch {
+            try {
+                val api = Api(p)
+                val i = api.bugIssue(bugBody(api, sheet, form.copy(screenshot = false)))
+                fun str(k: String) = (i[k] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""
+                done(str("title"), str("body"), str("url"))
+            } catch (e: Exception) {
+                if (e !is ApiException) ErrorLog.add("Bug report issue text failed", e)
+                error.value = e.message
+            }
+        }
+    }
+
     /** Send: the toast says whether it reached the Taskdesk team or waits on this Taskdesk. */
     fun sendBug(form: BugReports.Form) {
         val p = pairing.value ?: return

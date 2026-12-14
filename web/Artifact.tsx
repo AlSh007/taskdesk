@@ -12,7 +12,7 @@ import { matches, recordVisit, type HistEntry } from "./omnibox.ts";
 import { Button as UiButton } from "./components/ui/button.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { linkTarget } from "./mode.ts";
-import { openLink, PREVIEW_OK, previewNavKey } from "./links.ts";
+import { openExternal, openLink, PREVIEW_OK, previewNavKey, safeHref } from "./links.ts";
 import { previewUrlHere } from "./netlinks.ts";
 import { readWidgetMsg } from "./widget.ts";
 import { canCapture, FrameHost, framePlace, frameShot, frameSrc, frameViewShot, isFilePreview, isWidgetPreview, shownAddress } from "./framehost.ts";
@@ -720,7 +720,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
         frameRef.current.src = u;
         return;
       }
-      if (/^https?:\/\//i.test(want)) window.open(want, "_blank");
+      if (/^https?:\/\//i.test(want)) openExternal(want);
       return;
     }
     const url = /^[a-z]+:\/\//i.test(want) ? want : /^(localhost|127\.|\[::1\])/.test(want) ? `http://${want}` : `https://${want}`;
@@ -835,7 +835,7 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
         </IconButton>
         <IconButton
           
-          onClick={() => window.open(current(), "_blank")}
+          onClick={() => openExternal(current())}
           tip={tr("Open in your browser")} label={tr("Open in your browser")}
         >
           <I.external />
@@ -941,9 +941,11 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
       {!shown && (
         <div className="preview-note">
           {tr("This page can't be shown here.")}{" "}
-          <Button variant="primary" size="sm" onClick={() => window.open(preview.url, "_blank")}>
-            {tr("Open in your browser")}
-          </Button>
+          {safeHref(preview.url) && (
+            <Button variant="primary" size="sm" onClick={() => openExternal(preview.url)}>
+              {tr("Open in your browser")}
+            </Button>
+          )}
         </div>
       )}
       {shown && framed && (

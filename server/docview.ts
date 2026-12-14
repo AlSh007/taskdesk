@@ -116,7 +116,8 @@ function libDir(pkg: string): string | null {
 /** The file of a viewer library a page may load (`pdfjs/build/pdf.min.mjs`), or null for anything else. */
 export function libFile(rel: string): string | null {
   const i = rel.indexOf('/');
-  const lib = i > 0 ? LIBS[rel.slice(0, i)] : undefined;
+  const name = i > 0 ? rel.slice(0, i) : '';
+  const lib = name && Object.hasOwn(LIBS, name) ? LIBS[name] : undefined;
   const inner = rel.slice(i + 1);
   if (!lib || !lib.files.test(inner)) return null;
   const dir = libDir(lib.pkg);

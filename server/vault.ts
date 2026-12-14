@@ -534,12 +534,12 @@ export function sweep(now = Date.now()) {
 /** The phone approved (after Face ID) and sends the access token it minted. A kit connector's approval (`kind:
  *  'connector'`) carries none: its key or sign-in stays in the kit, and the approval's own random token is only the
  *  key of this grant's calls to the gateway. */
-export function approve(person: string, grantId: string, accessToken: unknown, expiresIn: unknown, scope?: unknown, cred?: Cred): Grant {
+export function approve(person: string, grantId: string, accessToken: unknown, expiresIn: unknown, scope?: unknown, cred?: Cred, linkedOk = false): Grant {
   const g = getGrant(grantId);
   if (!g || g.person !== person) throw new Error('No such request.');
   if (g.state !== 'pending') throw new Error(`This request is ${g.state} already.`);
-  // A sealed connector opens only with its key request on one of the person's devices (connseal.ts), never here.
-  if (g.linked && !cred) throw new Error('This connector is sealed to your devices: approve its request with Face ID or Touch ID (Passwords › Requests).');
+  // A linked connector opens only through its key request on one of the person's devices (connseal.ts), never here.
+  if (g.linked && !cred && !linkedOk) throw new Error('This connector is sealed to your devices: approve its request with Face ID or Touch ID (Passwords › Requests).');
   if (g.account.startsWith('kit_')) {
     if (!kitAccountsOf(person).some((a) => a.id === g.account)) throw new Error('This connector no longer asks you: its level changed.');
     accessToken = randomBytes(24).toString('hex');

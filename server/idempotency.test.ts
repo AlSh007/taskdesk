@@ -58,6 +58,20 @@ test('a new task sent again with the same key is made once and both get the same
   }
 });
 
+test("a key's value (Keys › Show/Copy) is never kept for a repeat: the same key runs it again and nothing stays in memory", async () => {
+  const l = await listener();
+  try {
+    const a = await l.post('/api/secrets/reveal', { prompt: 'v' }, 'reveal:test-1');
+    const b = await l.post('/api/secrets/reveal', { prompt: 'v' }, 'reveal:test-1');
+    assert.equal(a.status, 200);
+    assert.equal(b.headers.get('idempotent-replay'), null);
+    assert.equal(l.made.length, 2);
+    assert.equal(keptBytes(), 0);
+  } finally {
+    l.close();
+  }
+});
+
 test('a repeat that comes while the first still runs waits for it and does not run again', async () => {
   const l = await listener(300);
   try {

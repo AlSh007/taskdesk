@@ -266,31 +266,27 @@ enum SettingsTree {
         ]
     }
 
-    /// Settings › Environments (`DevicesView`): the map or list of the machines, then where new tasks run, then the network
-    /// blocks (`NetworkSections`, NetworkView.swift): adding a device to the Taskdesk network, the Connection (the server
-    /// this phone is paired with and the saved servers) and the shared links. SSH over the Taskdesk network is the desktop
-    /// app's (web only). The old page ids `network`, `general` and `phone` open this page (`moved`).
+    /// Settings › Environments (`DevicesView`): Add, the network map and grouped list, placement, and shared links.
     enum Places {
-        static let addEnvironment = "Add environment" // i18n-ignore
-        static let server = "Server" // i18n-ignore
-        static let myDevices = "My devices" // i18n-ignore
+        static let addPhone = "Add phone" // i18n-ignore
+        static let addComputer = "Add computer" // i18n-ignore
+        static let addServer = "Add server" // i18n-ignore
+        static let addSSH = "Add SSH environment" // i18n-ignore
+        static let servers = "Servers" // i18n-ignore
+        static let computers = "Computers" // i18n-ignore
+        static let phones = "Phones" // i18n-ignore
+        static let sshEnvironments = "SSH environments" // i18n-ignore
         static let whereNewTasks = "Where new tasks run" // i18n-ignore
         static let useComputer = "Use my computer for tasks" // i18n-ignore
         static let tasksAtOnce = "Tasks on my computer at once" // i18n-ignore
-        static let network = "Taskdesk network" // i18n-ignore
-        static let addPhone = "Add a phone" // i18n-ignore
-        static let addComputer = "Add a computer" // i18n-ignore
-        static let connection = "Connection" // i18n-ignore
-        static let address = "Address" // i18n-ignore
-        static let yourServers = "Your servers" // i18n-ignore
         static let sharedLinks = "Shared links" // i18n-ignore
         static let groups = [
-            Group(title: "", rows: [addEnvironment]),
-            Group(title: server, rows: []),
-            Group(title: myDevices, rows: []),
+            Group(title: "", rows: [addPhone, addComputer, addServer, addSSH]),
+            Group(title: servers, rows: []),
+            Group(title: computers, rows: []),
+            Group(title: phones, rows: []),
+            Group(title: sshEnvironments, rows: []),
             Group(title: whereNewTasks, rows: [useComputer, tasksAtOnce]),
-            Group(title: network, rows: [addPhone, addComputer]),
-            Group(title: connection, rows: [address, yourServers]),
             Group(title: sharedLinks, rows: []),
         ]
     }

@@ -1255,8 +1255,22 @@ function commandsOf(p: Provider, spec: AcpAgentSpec | undefined, person: string 
   return {};
 }
 
+/** Deduplicates concurrent live status checks for the same provider and person (e.g. several tasks hitting a limit at once). */
+const statusInFlight = new Map<string, Promise<ProviderStatus>>();
+
 /** Whether the provider can run now, in one line for the switch dialog. */
-export async function providerStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
+export function providerStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
+  const key = `${p.id}\0${p.kind}\0${person ?? ''}`;
+  const pending = statusInFlight.get(key);
+  if (pending) return pending;
+  const run = computeProviderStatus(p, person).finally(() => {
+    if (statusInFlight.get(key) === run) statusInFlight.delete(key);
+  });
+  statusInFlight.set(key, run);
+  return run;
+}
+
+async function computeProviderStatus(p: Provider, person?: string | null): Promise<ProviderStatus> {
   const info = KINDS[p.kind];
   const engine = engineOf(p);
   const signIn = p.kind === 'acp' ? agentSpec(p.agent)?.label : info.signIn;

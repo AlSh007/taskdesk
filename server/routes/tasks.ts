@@ -12,7 +12,7 @@ import { cardTodoFields, getTodo } from '../todos.ts';
 import { issueForTask, issueOfCard, startedByAgent } from '../issues.ts';
 import { todoTaskPrompt } from '../prompts.ts';
 import fs from 'node:fs';
-import { answerOffer, buildReport, getStored, mask, previewOf, reportRepo, saveStored, type BuildInput, type ClientInfo, type Report } from '../bugreport.ts';
+import { answerOffer, buildReport, getStored, mask, previewOf, reportRepo, reportUrl, saveStored, sendReport, SUPPORT_EMAIL, type BuildInput, type ClientInfo, type Report } from '../bugreport.ts';
 import { githubReportPrompt } from '../prompts.ts';
 import type { Router } from './router.ts';
 import { expandHome, json, jsonCached, jsonCachedBy, readBody, route } from './router.ts';
@@ -524,8 +524,8 @@ function proposeBudget(task: Task, bot: { name: string; face: string; budget: nu
  */
 const posting = new Set<string>();
 
-export async function answerDraft(ctx: Ctx, task: Task, card: AskEv, post: boolean, note: string): Promise<{ status: number; body: unknown }> {
-  if (ctx.actor.kind === 'agent' || ctx.via || (isMultiplayer() && (task.owner ?? null) !== ctx.person)) return { status: 403, body: { error: 'Only the owner of this task approves what goes to GitHub.' } };
+export async function answerDraft(ctx: Ctx, task: Task, card: AskEv, post: 'github' | 'email' | false, note: string): Promise<{ status: number; body: unknown }> {
+  if (ctx.actor.kind === 'agent' || ctx.via || (isMultiplayer() && (task.owner ?? null) !== ctx.person)) return { status: 403, body: { error: 'Only the owner of this task approves what goes to the Taskdesk team.' } };
   const s = getStored(card.report!);
   const notes = getTask(task.id)?.notes ?? [];
   if (!post) {
@@ -535,6 +535,16 @@ export async function answerDraft(ctx: Ctx, task: Task, card: AskEv, post: boole
   }
   if (!s?.draft) return { status: 410, body: { error: 'This text is gone (older than 7 days). Ask the agent to put it up again.' } };
   if (s.status !== 'offered') return { status: 409, body: { error: 'This text was already sent.' } };
+  if (post === 'email') {
+    // Report it (via Email): exactly the approved text (and the person's note) to the team's receiver, which mails it
+    // to support; kept and tried again hourly when the receiver does not answer.
+    if (!reportUrl()) return { status: 409, body: { error: 'Sending by email is off on this server (TASKDESK_REPORT_URL=off).' } };
+    const text = [`${s.draft.title}\n\n${s.draft.body}`, mask(note.trim())].filter(Boolean).join('\n\n');
+    const sent = await sendReport({ person: s.person, offerId: s.id, kind: s.report.kind, text, task: null, include: { system: true, errors: false, steps: false, screenshot: false } });
+    activity(task.id, 'report', sent.status === 'sent' ? `Sent to ${SUPPORT_EMAIL}` : `Kept: Taskdesk sends it to ${SUPPORT_EMAIL} when the team's server answers`);
+    updateTask(task.id, { notes: [...notes, `${ownerName(task)} sent your card's text by email to ${SUPPORT_EMAIL} (${sent.status === 'sent' ? 'sent' : 'kept, Taskdesk retries hourly'}). Nothing goes to GitHub; do not post it yourself.`] });
+    return { status: 200, body: { ok: true, report: { id: sent.id, status: sent.status } } };
+  }
   // The note is the person's own text, but it goes into a public issue: masked like the draft.
   const g = await startGithubReport(ctx, s.report, task, s.id, mask(note));
   if ('error' in g) return { status: g.status, body: { error: g.error } };
@@ -1096,10 +1106,10 @@ export function register(router: Router) {
           // An agent's issue text for GitHub (bugreport.ts offerDraft): the person's Send is the approval and Taskdesk
           // starts the task that posts it; then the pick goes to the agent like any answer to its card.
           let draftAnswer: unknown;
-          if (found?.report && !found.proposal && /^report-(send|no)$/.test(picked.split('\n\n')[0])) {
+          if (found?.report && !found.proposal && /^report-(send|email|no)$/.test(picked.split('\n\n')[0])) {
             // A second click (another device, a double tap) or a card already closed: nothing goes to the agent.
             if (found.answered) return json(res, 409, { error: found.closed ? 'This card is closed.' : 'This card was already answered.' });
-            const r = await answerDraft(ctx, task, found, picked.split('\n\n')[0] === 'report-send', [picked.split('\n\n').slice(1).join('\n\n'), note].filter(Boolean).join('\n\n'));
+            const r = await answerDraft(ctx, task, found, ({ 'report-send': 'github', 'report-email': 'email' } as const)[picked.split('\n\n')[0]] ?? false, [picked.split('\n\n').slice(1).join('\n\n'), note].filter(Boolean).join('\n\n'));
             if (r.status >= 400) return json(res, r.status, r.body);
             draftAnswer = r.body;
           }
@@ -1539,6 +1549,7 @@ export function register(router: Router) {
             const added = (bot.team ?? []).some((p) => p !== task.owner && !had.has(p));
             const manager = bot.manager && bot.manager !== task.owner ? bot.manager : null;
             if (added || (manager && manager !== (task.bot?.manager ?? null))) return json(res, 403, { error: 'Only the person adds people to a Bot\'s team or makes someone its manager.' });
+            if (bot.level > (task.bot?.level ?? 1)) return json(res, 403, { error: 'Only the person can raise a Bot\'s autonomy level.' });
           }
           // A higher budget from an agent is only a proposal: the budget stays and the person gets a card (answerProposal).
           let budgetAsk: string | null = null;

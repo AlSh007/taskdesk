@@ -5,15 +5,17 @@
 // every card with its state. The rules (which card, which order) are web/stack.ts; the server checks every pick.
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, type StackCard, type Task } from "./api.ts";
-import { Badge, Button, Kbd } from "./ui.tsx";
+import { Badge, Button, Kbd, Shimmer } from "./ui.tsx";
 import { Md } from "./md.tsx";
 import { Checkbox } from "./components/ui/checkbox.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { ExplainBtn, LinkChips, MediaList, useExplainKey } from "./Chat.tsx";
 import { AskField, QuestionThread } from "./CardQA.tsx";
 import { useT } from "./i18n.ts";
+import { safeHref } from "./links.ts";
 import { record } from "./undo.ts";
 import { isTyping } from "./typing.ts";
+import { flashNote } from "./shot.ts";
 import { ariaKeys } from "./keys.ts";
 import { askingCard, countsOf, currentOf, nextAfter, positionOf, previousOf, shownCards, stackLine, STATE_WORD, undoKind, waitingCard, waitsFor, type StackEv } from "./stack.ts";
 
@@ -50,7 +52,17 @@ export function StackDock({ task, stack }: { task: Task; stack: StackEv }) {
   const [noteOpen, setNoteOpen] = useState(false);
   const [leftOut, setLeftOut] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState<string | null>(null);
+  // The cards whose pick is on its way: only the same card waits for its answer, the next one can be picked at once.
+  const sending = useRef(new Set<string>());
+  // The last waiting card was picked: the card shows that its answers go out (and then went out) instead of staying
+  // as it was until the server's update takes the stack away, so a click on the last card never looks lost.
+  const [finishing, setFinishing] = useState<"sending" | "sent" | null>(null);
+  // The stack as it was when the last answer went out: a newer stack that still has a waiting card (the agent brought
+  // one back, or the pick was undone) shows the cards again.
+  const sentStack = useRef<StackEv | null>(null);
+  useEffect(() => {
+    if (finishing === "sent" && sentStack.current && stack !== sentStack.current && stack.cards.some(waitingCard)) setFinishing(null);
+  }, [stack, finishing]);
   // The card on screen stays there while the stack changes under it (an answer brings another card back to its place).
   const [pin, setPin] = useState<string | null>(null);
   // The question field: an option's index, "card" for the whole card, null closed.
@@ -109,22 +121,32 @@ export function StackDock({ task, stack }: { task: Task; stack: StackEv }) {
   const back = () => go(previousOf(stack, card?.id ?? null) ?? card?.id ?? null);
 
   const pick = async (k: number) => {
-    if (!card || !waitingCard(card) || !can || sending) return;
+    if (!card || !waitingCard(card) || !can || sending.current.has(card.id) || finishing) return;
     const o = card.options[k];
     if (!o) return;
-    setSending(card.id);
-    // The next card shows at once; a refused pick brings this one back with the reason.
+    sending.current.add(card.id);
+    // The next card shows at once; a refused pick brings this one back with the reason. After the last one the card
+    // says the answers go to the agent.
     const next = nextAfter(stack, skipped, card.id);
-    go(next && next !== card.id ? next : null);
+    const last = !next || next === card.id;
+    if (last) setFinishing("sending");
+    go(last ? null : next);
     setSkipped((s) => s.filter((x) => x !== card.id));
     try {
       await api.stackPick(task.id, stack.id, card.id, k, card.rev, { ...(note.trim() ? { note: note.trim() } : {}), ...(leftOut.length ? { skip: leftOut } : {}) });
       record(tr("Decided {card}: {label}", { card: card.id, label: o.label }), () => api.stackUndo(task.id, stack.id, card.id));
+      if (last) {
+        sentStack.current = stack;
+        setFinishing("sent");
+        // The stack leaves the chat with the server's update; the toast says where the answers went.
+        flashNote(tr("All decided. Your answers go to the agent."));
+      }
     } catch (e) {
+      if (last) setFinishing(null);
       setAt(card.id);
       setError((e as Error).message);
     } finally {
-      setSending(null);
+      sending.current.delete(card.id);
     }
   };
   const undo = async () => {
@@ -177,6 +199,17 @@ export function StackDock({ task, stack }: { task: Task; stack: StackEv }) {
       <Dots stack={stack} current={card?.id ?? null} onGo={(id) => (setOverview(false), go(id))} />
       {overview ? (
         <Overview stack={stack} onGo={(id) => (setOverview(false), go(id))} />
+      ) : finishing ? (
+        <div className="stack-empty stack-finishing" role="status" aria-live="polite">
+          {finishing === "sending" ? (
+            <Shimmer>{tr("All decided. Sending your answers to the agent…")}</Shimmer>
+          ) : (
+            <>
+              <span className="stack-finished-mark" aria-hidden="true">✓</span>
+              {tr("All decided. Your answers go to the agent.")}
+            </>
+          )}
+        </div>
       ) : !card ? (
         <div className="stack-empty">{tr("Every card is decided. The agent works on them; their state shows in the overview.")}</div>
       ) : (
@@ -203,18 +236,21 @@ export function StackDock({ task, stack }: { task: Task; stack: StackEv }) {
           {asking === "card" && <AskField emptyOk={false} placeholder={tr("Your question on this card. ↵ sends")} onSend={(text) => void ask(text)} onClose={() => setAsking(null)} />}
           {!!card.items?.length && (
             <div className="stack-items">
-              {card.items.map((it, i) => (
+              {card.items.map((it, i) => {
+                const href = safeHref(it.url);
+                return (
                 <label key={it.label + i} className="stack-item">
                   <Checkbox checked={!leftOut.includes(i)} disabled={!waitingCard(card)} onCheckedChange={(on) => setLeftOut((l) => (on === true ? l.filter((x) => x !== i) : [...l, i]))} />
-                  {it.url ? (
-                    <a href={it.url} target="_blank" rel="noreferrer">
+                  {href ? (
+                    <a href={href} target="_blank" rel="noreferrer">
                       {it.label}
                     </a>
                   ) : (
                     it.label
                   )}
                 </label>
-              ))}
+                );
+              })}
             </div>
           )}
           {plain && (
@@ -286,7 +322,7 @@ export function StackDock({ task, stack }: { task: Task; stack: StackEv }) {
           )}
         </div>
       )}
-      {!overview && card && (
+      {!overview && card && !finishing && (
         <div className="stack-foot">
           <Button size="sm" variant="ghost" onClick={() => setPlain((v) => !v)} kbd="W" tip={tr("What it means, in plain words, and the risks")}>
             {plain ? tr("Hide plain words") : tr("Plain words")}

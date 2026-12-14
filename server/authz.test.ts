@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { until } from './testuntil.ts';
+import WebSocket from 'ws';
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'td-authz-'));
 process.env.TASKDESK_DATA = data;
@@ -933,6 +934,35 @@ describe('service: Settings › Team changes people (role, remove)', () => {
     assert.equal((await as('bob@example.com', 'POST', '/api/people-admin/ann', { admin: false })).status, 200);
     assert.equal((await as('ann@example.com', 'GET', '/api/people-admin')).status, 403, 'Ann is a member now');
     assert.equal((await as('ann@example.com', 'POST', '/api/people-admin/bob', { admin: false })).status, 403);
+  });
+
+  test("a role change tells that person's open app at once (a `me` message), nobody else's", async () => {
+    const open = (login: string) =>
+      new Promise<{ got: { type?: string; person?: string }[]; ws: WebSocket }>((resolve, reject) => {
+        const ws = new WebSocket(`ws+unix://${svc.sock}:/ws`, { headers: { 'x-forwarded-host': 'localhost', 'Tailscale-User-Login': login } });
+        const got: { type?: string; person?: string }[] = [];
+        ws.on('message', (d) => got.push(...[JSON.parse(String(d))].flat()));
+        ws.on('open', () => resolve({ got, ws }));
+        ws.on('error', reject);
+      });
+    const ann = await open('ann@example.com');
+    const bob = await open('bob@example.com');
+    try {
+      // Bob made Ann an admin in the test before; now he makes her a member again.
+      assert.equal((await as('bob@example.com', 'POST', '/api/people-admin/ann', { admin: true })).status, 200);
+      await until("Ann's app hears of it", async () => ann.got.some((m) => m.type === 'me'));
+      assert.equal(bob.got.filter((m) => m.type === 'me').length, 0, "Bob's role did not change");
+      assert.equal((await as('ann@example.com', 'GET', '/api/me')).json().admin, true, 'what her app reads then');
+      assert.equal((await as('ann@example.com', 'POST', '/api/people-admin/bob', { admin: false })).status, 200);
+      await until("Bob's app hears of it", async () => bob.got.some((m) => m.type === 'me'));
+      assert.equal((await as('bob@example.com', 'GET', '/api/me')).json().admin, false, 'a member now: the Team page goes');
+      // Back as the tests after this one expect: Bob the one admin.
+      assert.equal((await as('ann@example.com', 'POST', '/api/people-admin/bob', { admin: true })).status, 200);
+      assert.equal((await as('bob@example.com', 'POST', '/api/people-admin/ann', { admin: false })).status, 200);
+    } finally {
+      ann.ws.close();
+      bob.ws.close();
+    }
   });
 
   test('remove: out of people.json at once, tasks kept, root gets the rest as a request', async () => {

@@ -69,6 +69,7 @@ import dev.taskdesk.mobile.api.PersonRef
 import dev.taskdesk.mobile.api.SecretChecked
 import dev.taskdesk.mobile.api.SecretRow
 import dev.taskdesk.mobile.api.SecretSaved
+import dev.taskdesk.mobile.api.SecretValue
 import dev.taskdesk.mobile.api.SecretsPage
 import dev.taskdesk.mobile.api.SensitiveSites
 import dev.taskdesk.mobile.api.WebhookCreated
@@ -83,6 +84,11 @@ import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.vault.Note
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.taskdesk.mobile.secure.Auth
+import dev.taskdesk.mobile.secure.Cancelled
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -90,8 +96,9 @@ import kotlinx.serialization.json.jsonObject
 // Settings › Memory, Chat apps (with WhatsApp, Telegram, Slack, Discord and Email as its pages), Keys, Webhooks, Agent
 // browser and Team, and the module switches on top of their pages: the web's pages (web/App.tsx featureSwitch, Memory.tsx, Messenger.tsx, WhatsApp.tsx,
 // Secrets.tsx, Webhooks.tsx, AgentBrowser.tsx, People.tsx) with their calls (web/api.ts) and blocks in the spec's order
-// (web/settings.cases.json, SettingsTree.kt). Secrets go from the phone to the server only, never back: Keys shows
-// whether a key is set, its level and check, never its value.
+// (web/settings.cases.json, SettingsTree.kt). Keys shows whether a key is set, its level and check; its value only on
+// Show (a key that fills at once, after fingerprint, face or the screen lock: secure/Keys.kt Auth), until Hide or the
+// app leaves the front, and Copy puts it on the clipboard marked sensitive for 60 s (Passwords.kt copySecret).
 
 /** A raw call to the phone listener (SettingsActions.call): the answer's JSON text; throws with the server's words. */
 internal typealias SettingsCall = suspend (String, String, Map<String, Any?>?) -> String
@@ -267,11 +274,15 @@ private val MEMORY_MODES = listOf(
 )
 private val MEMORY_TYPES = listOf("user", "feedback", "project", "reference")
 
-/** The notes that match the search words (all words, in name, description or type), newest first (web filterNotes). */
-internal fun filterNotes(notes: List<MemoryNoteMeta>, q: String): List<MemoryNoteMeta> {
+/** The notes that match the search words (all words, in name, description or type) and the type filter ("all" or a
+ *  type), newest first (web filterNotes). */
+internal fun filterNotes(notes: List<MemoryNoteMeta>, q: String, type: String = "all"): List<MemoryNoteMeta> {
     val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    return notes.filter { n -> words.all { w -> "${n.name} ${n.description} ${n.type ?: ""}".lowercase().contains(w) } }.sortedByDescending { it.mtimeMs }
+    return notes.filter { n -> (type == "all" || n.type == type) && words.all { w -> "${n.name} ${n.description} ${n.type ?: ""}".lowercase().contains(w) } }.sortedByDescending { it.mtimeMs }
 }
+
+/** The type filter shows from this many notes on, as on the web (web/Memory.tsx NOTES_PAGE). */
+internal const val MEMORY_FILTER_FROM = 12
 
 private fun kb(b: Long): String = if (b < 1024) "$b B" else if (b < 10240) String.format(I18n.locale, "%.1f KB", b / 1024.0) else "${b / 1024} KB"
 
@@ -292,6 +303,7 @@ internal fun MemoryPage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
     var state by remember { mutableStateOf<MemoryState?>(null) }
     var note by remember { mutableStateOf<Note?>(null) }
     var q by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf("all") }
     var open by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -323,9 +335,16 @@ internal fun MemoryPage(call: SettingsCall, offline: Boolean, onBack: () -> Unit
             }
         }
 
-        val shown = filterNotes(s.notes, q)
-        Head(if (q.isNotBlank()) tr("Notes · {n} of {total}", "n" to shown.size, "total" to s.notes.size) else tr(M.NOTES))
+        val shown = filterNotes(s.notes, q, type)
+        Head(if (q.isNotBlank() || type != "all") tr("Notes · {n} of {total}", "n" to shown.size, "total" to s.notes.size) else tr(M.NOTES))
         Field(q, { q = it }, tr("Search notes"))
+        // The type filter (web mem-filter): All and each type that has notes, with its count.
+        if (s.notes.size > MEMORY_FILTER_FROM) {
+            val types = listOf("all" to "${tr("All")} (${s.notes.size})") + MEMORY_TYPES.mapNotNull { t ->
+                s.notes.count { it.type == t }.takeIf { it > 0 }?.let { c -> t to "${tr(t).replaceFirstChar { it.uppercase(I18n.locale) }} ($c)" }
+            }
+            PickRow(tr("Type"), type, types) { type = it }
+        }
         SetFoot("${s.lint.notes} · ${kb(s.lint.bytes)} · ${tr("index {size}", "size" to kb(s.lint.indexBytes))} · ${s.dir}") // i18n-ignore: sizes and a path
         gone?.let { g ->
             LabeledRow(tr("Forgot “{name}”.", "name" to g)) {
@@ -445,6 +464,14 @@ private fun waStateText(state: String, linked: Boolean, number: String?): Pair<S
     state == "linking" -> tr("Waiting for the scan") to false
     linked || number != null -> (if (state == "connecting") tr("Connecting…") else tr("Disconnected")) to true
     else -> tr("Not linked") to false
+}
+
+/** A phone number as WhatsApp keys it (web waNumber, the server's normalizeNumber): digits with the country code, else null. */
+internal fun waNumber(raw: String): String? {
+    var d = raw.filter { it in '0'..'9' || it == '+' }
+    d = if (d.startsWith("+")) d.drop(1) else if (d.startsWith("00")) d.drop(2) else d
+    d = d.filter { it in '0'..'9' }
+    return d.takeIf { Regex("^[1-9][0-9]{6,14}$").matches(it) }
 }
 
 /** What Chat apps shows: whether the personal assistant is on, and the messengers the server offers while it is. */
@@ -721,6 +748,8 @@ internal fun WhatsAppPage(call: SettingsCall, me: dev.taskdesk.mobile.api.Me?, o
     var phone by remember { mutableStateOf("") }
     var byCode by remember { mutableStateOf(false) }
     var add by remember { mutableStateOf("") }
+    var mine by remember { mutableStateOf("") }
+    var second by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var others by remember { mutableStateOf<List<PersonRef>>(emptyList()) }
     suspend fun load() {
@@ -742,6 +771,17 @@ internal fun WhatsAppPage(call: SettingsCall, me: dev.taskdesk.mobile.api.Me?, o
         }
     }
     fun saveAllow(list: List<String>, after: () -> Unit = {}) = run("/api/whatsapp/allow", mapOf("numbers" to list), tr("Saved who may write to the assistant."), after)
+    fun saveMine() {
+        val n = waNumber(mine)
+        if (n == null) { note = Note(false, tr("Write your number with its country code, e.g. +1 555 0100.")); return }
+        saveAllow(listOf(n)) { mine = "" }
+    }
+    // The person's own WhatsApp (the number they write from) can never be the linked one; the server refuses it too.
+    fun link(allow: List<String>) {
+        val n = if (byCode) waNumber(phone) else null
+        if (n != null && n in allow) { note = Note(false, tr("That is your own WhatsApp number. Link the second WhatsApp with its own number instead.")); return }
+        run("/api/whatsapp/link", mapOf("phone" to if (byCode) phone else null))
+    }
     ColumnPage(SettingsTree.Chats.WHATSAPP, onBack) {
         val s = st ?: run { NoteRow(note); if (note == null) Plain(tr("Loading…")); return@ColumnPage }
         val linked = s.state == "connected" || s.number != null
@@ -760,36 +800,67 @@ internal fun WhatsAppPage(call: SettingsCall, me: dev.taskdesk.mobile.api.Me?, o
                     TextButton(onClick = { confirm = true }, enabled = !busy && !offline) { Text(tr("Unlink")) }
                 }
             }
-            else -> {
-                Head(tr("Link a number"))
-                if (s.state != "linking") {
-                    PickRow(tr("How"), if (byCode) "code" else "qr", listOf("qr" to tr("QR code"), "code" to tr("Code by phone number"))) { byCode = it == "code" }
-                    if (byCode) Field(phone, { phone = it }, tr("The number Taskdesk uses"), "+1 555 0100", keyboard = KeyboardType.Phone)
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        Button(onClick = { run("/api/whatsapp/link", mapOf("phone" to if (byCode) phone else null)) }, enabled = !busy && !offline && (!byCode || phone.isNotBlank())) {
-                            Text(if (busy) tr("Starting…") else if (byCode) tr("Get the code") else tr("Show the QR code"))
-                        }
-                    }
-                } else {
-                    if (s.code != null) {
-                        Steps(listOf(Step(tr("On the phone with the number Taskdesk uses, open WhatsApp › Settings › Linked devices › Link a device.")), Step(tr("Tap “Link with phone number instead” and type this code:"))), {})
-                        CodeBox(s.code) { clip.setText(AnnotatedString(s.code)) }
-                    } else {
-                        dataImage(s.qr)?.let { img ->
-                            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                                androidx.compose.foundation.Image(img, tr("WhatsApp link QR code"), modifier = Modifier.padding(8.dp).fillMaxWidth(0.7f).background(androidx.compose.ui.graphics.Color.White))
-                            }
-                        } ?: Plain(tr("Loading…"))
-                        Steps(listOf(Step(tr("On the phone with the number Taskdesk uses, open WhatsApp.")), Step(tr("Settings › Linked devices › Link a device.")), Step(tr("Scan this code. This page turns to “Linked” by itself."))), {})
-                    }
-                    TextButton(onClick = { run("/api/whatsapp/unlink") }, enabled = !busy, modifier = Modifier.padding(horizontal = 8.dp)) { Text(tr("Cancel")) }
+            s.allow.isEmpty() -> {
+                Head(tr("Step 1: Your own WhatsApp number"))
+                Field(mine, { mine = it }, tr("Your WhatsApp number"), "+1 555 0100", keyboard = KeyboardType.Phone, onDone = { if (mine.isNotBlank()) saveMine() })
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                    Button(onClick = { saveMine() }, enabled = mine.isNotBlank() && !busy && !offline) { Text(tr("Continue")) }
                 }
-                SetFoot(tr("Taskdesk shows up on the phone as a linked device (like WhatsApp Web), named “Taskdesk”. You can remove it there any time: Settings › Linked devices."))
-                s.error?.let { NoteRow(Note(false, it)) }
+                SetFoot(tr("The number you use WhatsApp with every day. You write to the assistant from it, so it stays as it is and is never linked to Taskdesk."))
+            }
+            else -> {
+                val own = s.allow.joinToString(", ") { "+$it" }
+                val linking = s.state == "linking"
+                Head(tr("Step 2: A second WhatsApp for Taskdesk"))
+                Plain(tr("Do not link your own WhatsApp ({number}). A WhatsApp account cannot chat with itself: Taskdesk needs a WhatsApp account of its own, with a second number.", "number" to own))
+                Steps(
+                    listOf(
+                        Step(tr("Get a second number: a second SIM, an eSIM or a prepaid number.")),
+                        Step(tr("Install WhatsApp Business as a second app on your phone. It runs next to your normal WhatsApp.")),
+                        Step(tr("Register WhatsApp Business with the second number. It stays empty: it is the assistant's account.")),
+                        Step(tr("Link that account below, never your own WhatsApp.")),
+                    ),
+                    {},
+                )
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = !linking) { second = !second }.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.Checkbox(checked = second || linking, onCheckedChange = { second = it }, enabled = !linking)
+                    Text(tr("I set up a second WhatsApp with another number, not {number}", "number" to own), color = LocalPalette.current.ink, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (!second && !linking) s.error?.let { NoteRow(Note(false, it)) }
+                if (second || linking) {
+                    Head(tr("Step 3: Link the second WhatsApp"))
+                    if (!linking) {
+                        PickRow(tr("How"), if (byCode) "code" else "qr", listOf("qr" to tr("QR code"), "code" to tr("Code by phone number"))) { byCode = it == "code" }
+                        if (byCode) Field(phone, { phone = it }, tr("The second number"), "+1 555 0100", keyboard = KeyboardType.Phone)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            Button(onClick = { link(s.allow) }, enabled = !busy && !offline && (!byCode || phone.isNotBlank())) {
+                                Text(if (busy) tr("Starting…") else if (byCode) tr("Get the code") else tr("Show the QR code"))
+                            }
+                        }
+                    } else {
+                        if (s.code != null) {
+                            Steps(listOf(Step(tr("Open the second WhatsApp (WhatsApp Business), not your own: Settings › Linked devices › Link a device.")), Step(tr("Tap “Link with phone number instead” and type this code:"))), {})
+                            CodeBox(s.code) { clip.setText(AnnotatedString(s.code)) }
+                        } else {
+                            dataImage(s.qr)?.let { img ->
+                                Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                                    androidx.compose.foundation.Image(img, tr("WhatsApp link QR code"), modifier = Modifier.padding(8.dp).fillMaxWidth(0.7f).background(androidx.compose.ui.graphics.Color.White))
+                                }
+                            } ?: Plain(tr("Loading…"))
+                            Steps(listOf(Step(tr("Open the second WhatsApp (WhatsApp Business), not your own.")), Step(tr("Settings › Linked devices › Link a device.")), Step(tr("Scan this code. This page turns to “Linked” by itself."))), {})
+                        }
+                        TextButton(onClick = { run("/api/whatsapp/unlink") }, enabled = !busy, modifier = Modifier.padding(horizontal = 8.dp)) { Text(tr("Cancel")) }
+                    }
+                    SetFoot(tr("Taskdesk shows up on the phone as a linked device (like WhatsApp Web), named “Taskdesk”. You can remove it there any time: Settings › Linked devices."))
+                    s.error?.let { NoteRow(Note(false, it)) }
+                }
             }
         }
         if (s.line == null && linked && others.isNotEmpty()) ShareLine(call, s.number, others, offline)
-        if (s.line == null) {
+        if (s.line == null && (linked || s.allow.isNotEmpty())) {
             Head(tr("Who may write to the assistant"))
             s.allow.forEach { n ->
                 LabeledRow("+$n", mono = true) { TextButton(onClick = { saveAllow(s.allow - n) }, enabled = !busy && !offline) { Text(tr("Remove")) } }
@@ -990,15 +1061,33 @@ private fun SecretDetail(call: SettingsCall, r: SecretRow, devices: Boolean, off
     var value by remember(r.id) { mutableStateOf("") }
     var busy by remember(r.id) { mutableStateOf<String?>(null) }
     var drop by remember(r.id) { mutableStateOf(false) }
+    /** The value while it is shown (Show, after the phone's own check); gone with Hide or when the app leaves the front. */
+    var shown by remember(r.id) { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { shown = null }
     val svc = r.service.takeIf { it != "taskdesk" }
     fun act(what: String, block: suspend () -> Unit) {
         busy = what
         scope.launch { runCatching { block() }.onFailure { onNote(failed(it)) }; busy = null }
     }
+    /** Show (fingerprint, face or the screen lock right before the call) or Hide. The person's own No stays silent. */
+    fun reveal() {
+        if (shown != null) { shown = null; return }
+        act("reveal") {
+            try {
+                Auth.confirm(tr("Show the value of {name}", "name" to r.name), r.vaultName ?: r.name)
+            } catch (e: Cancelled) {
+                return@act
+            }
+            shown = call.send<SecretValue>("/api/secrets/reveal", buildMap { put("name", r.name); svc?.let { put("service", it) } }).value
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         SetFoot(r.vaultName?.let { tr("Key · vault {vault}", "vault" to it) } ?: tr("A connector waits for this key"))
-        // The value never comes to the phone: only whether it is set.
-        if (r.missing != true) InfoRow(tr("Value"), if (r.level == "free") "•".repeat(12) else tr("Opens only on your phone or computer")) // i18n-ignore: a mask
+        if (r.missing != true && r.level == "free") LabeledRow(tr("Value"), shown ?: "•".repeat(12)) { // i18n-ignore: a mask
+            OutlinedButton(onClick = { reveal() }, enabled = busy == null && !offline) { Text(if (shown != null) tr("Hide") else tr("Show")) }
+            shown?.let { v -> TextButton(onClick = { copySecret(ctx, r.name, v); onNote(Note(true, tr("{what} copied.", "what" to r.name))) }) { Text(tr("Copy")) } }
+        } else if (r.missing != true) InfoRow(tr("Value"), tr("Opens only on your phone or computer"))
         if (r.missing != true) LevelChips(r.level ?: "free", enabled = { to -> !levelLocked(r.level, to, devices) && busy != "level" }) { l ->
             act("level") { val x = call.send<SecretSaved>("/api/secrets/level", mapOf("name" to r.name, "service" to svc, "level" to l)); onNote(Note(true, tr("{name} is in {vault} now.", "name" to r.name, "vault" to x.vault))); reload() }
         }

@@ -268,7 +268,7 @@ export type WorkflowJob = { id: string; /** After a merge the job keeps its orig
  *  so that message is the same every run and the prompt cache holds its whole start; the agent reads it with the
  *  `run_input` tool exactly once (`inputRead`); a repeat gets pointed to the tool for its actual next step.
  *  `connectors`: the job's (WorkflowJob.connectors). */
-export type FreshRun = { jobId: string; sessionId: string | null; lastUuid: string | null; model?: string; startedAt: number; input?: string; inputRead?: boolean; connectors?: string[] };
+export type FreshRun = { jobId: string; sessionId: string | null; lastUuid: string | null; sessionProvider?: string | null; model?: string; startedAt: number; input?: string; inputRead?: boolean; connectors?: string[] };
 export type Workflow = { jobs: WorkflowJob[] };
 
 export type Link = { label: string; url: string };

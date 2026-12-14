@@ -547,6 +547,8 @@ export const DE_CHAT: Record<string, string> = {
   "Back to the card": "Zurück zur Karte",
   "Overview": "Übersicht",
   "Every card is decided. The agent works on them; their state shows in the overview.": "Alle Karten sind entschieden. Der Agent arbeitet daran, den Stand siehst du in der Übersicht.",
+  "All decided. Sending your answers to the agent…": "Alles entschieden. Deine Antworten gehen an den Agenten…",
+  "All decided. Your answers go to the agent.": "Alles entschieden. Deine Antworten sind beim Agenten.",
   "Came back": "Zurückgekommen",
   "Changed by the agent": "Vom Agenten geändert",
   "Waits for {ids}. You can still decide it now.": "Wartet auf {ids}. Du kannst sie trotzdem schon entscheiden.",

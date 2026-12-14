@@ -1,11 +1,12 @@
-// Server mode: where a link opens (the server browser or the browser on this device) and how long to remember it.
+// Server mode: where a link opens (the server browser, the browser on this device or, in the desktop app, the preview
+// next to the chat) and how long to remember it.
 // Used by the link chips on cards (Chat.tsx) and the link picker (L).
 import { ariaKeys } from "./keys.ts";
 import { useEffect, useRef, useState } from "react";
 import type { Link } from "./api.ts";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
-import { openLinkAs, rememberLinkChoice, type LinkHow, type LinkRemember } from "./links.ts";
+import { appLinksHere, openLinkAs, rememberLinkChoice, type LinkHow, type LinkRemember } from "./links.ts";
 import { Segmented, Kbd } from "./ui.tsx";
 import { Popover, PopoverAnchor, PopoverContent } from "./components/ui/popover.tsx";
 
@@ -17,11 +18,13 @@ const hostOf = (u: string) => {
   }
 };
 
-/** Where to open a link: two choices (1 / 2) and how long to remember it. */
+/** Where to open a link: the choices (1 / 2, and 3 in the desktop app) and how long to remember it. */
 /** onClose: the popup goes away (Esc, a click outside); onDone: also after the link opened (the link picker closes too). */
 export function LinkChoicePopup({ link, rect, onClose, onDone }: { link: Link; rect: DOMRect; onClose: () => void; onDone?: () => void }) {
   const tr = useT();
   const [remember, setRemember] = useState<LinkRemember>("once");
+  // In the app: only the desktop app's preview shows any site (links.ts `appLinksHere`).
+  const inApp = appLinksHere();
   const go = (how: LinkHow) => {
     rememberLinkChoice(how, remember);
     openLinkAs(link.url, how);
@@ -36,6 +39,7 @@ export function LinkChoicePopup({ link, rect, onClose, onDone }: { link: Link; r
       if (e.key === "Escape") onClose();
       else if (e.key === "1" || e.key === "b") goRef.current("server");
       else if (e.key === "2" || e.key === "c") goRef.current("here");
+      else if (e.key === "3" && inApp) goRef.current("app");
       else if (e.key === "r") setRemember((r) => (r === "once" ? "session" : r === "session" ? "forever" : "once"));
       else return;
       e.preventDefault();
@@ -47,7 +51,7 @@ export function LinkChoicePopup({ link, rect, onClose, onDone }: { link: Link; r
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onClose);
     };
-  }, [onClose]);
+  }, [onClose, inApp]);
   // shadcn's Popover at the link (a virtual anchor on its box): Radix keeps it on screen and closes it on a click
   // outside; the keys above (Esc too) are its own.
   const anchor = useRef({ getBoundingClientRect: () => rect });
@@ -76,6 +80,16 @@ export function LinkChoicePopup({ link, rect, onClose, onDone }: { link: Link; r
         </span>
         <Kbd hint>2</Kbd>
       </button>
+      {inApp && ( // design-lint: allow a third option row like the two above (an icon, two lines of text and a key hint)
+        <button type="button" className="lch-opt" onClick={() => go("app")} aria-keyshortcuts={ariaKeys("3")}>
+          <I.panel />
+          <span className="lch-text">
+            <b>{tr("In the app")}</b>
+            <small>{tr("The preview next to the chat")}</small>
+          </span>
+          <Kbd hint>3</Kbd>
+        </button>
+      )}
       <div className="lch-remember" data-tip={tr("R switches")}>
         <span aria-hidden="true">{tr("Remember")}</span>
         <Segmented<LinkRemember> value={remember} onChange={setRemember} label={tr("Remember")} options={(["once", "session", "forever"] as const).map((r) => ({ value: r, label: r === "once" ? tr("Only now") : r === "session" ? tr("This session") : tr("Always") }))} />

@@ -265,30 +265,27 @@ object SettingsTree {
         )
     }
 
-    /** Settings › Environments (DevicesScreen): the map or list of the machines, where new tasks run, then the network
-     *  blocks (`networkBlocks` in ui/ServerPage.kt): the Taskdesk network, the Connection (the server and your servers)
-     *  and the shared links. SSH over the Taskdesk network is the desktop app's (web only). */
+    /** Settings › Environments (DevicesScreen): Add, the network map and grouped list, placement, and shared links. */
     object Places {
-        const val ADD_ENVIRONMENT = "Add environment"
-        const val SERVER = "Server"
-        const val MY_DEVICES = "My devices"
+        const val ADD_PHONE = "Add phone"
+        const val ADD_COMPUTER = "Add computer"
+        const val ADD_SERVER = "Add server"
+        const val ADD_SSH = "Add SSH environment"
+        const val SERVERS = "Servers"
+        const val COMPUTERS = "Computers"
+        const val PHONES = "Phones"
+        const val SSH_ENVIRONMENTS = "SSH environments"
         const val WHERE_NEW_TASKS = "Where new tasks run"
         const val USE_MAC = "Use my computer for tasks"
         const val TASKS_AT_ONCE = "Tasks on my computer at once"
-        const val MESH = "Taskdesk network"
-        const val ADD_PHONE = "Add a phone"
-        const val ADD_COMPUTER = "Add a computer"
-        const val CONNECTION = "Connection"
-        const val ADDRESS = "Address"
-        const val YOUR_SERVERS = "Your servers"
         const val SHARED_LINKS = "Shared links"
         val groups = listOf(
-            Group("", listOf(ADD_ENVIRONMENT)),
-            Group(SERVER, emptyList()),
-            Group(MY_DEVICES, emptyList()),
+            Group("", listOf(ADD_PHONE, ADD_COMPUTER, ADD_SERVER, ADD_SSH)),
+            Group(SERVERS, emptyList()),
+            Group(COMPUTERS, emptyList()),
+            Group(PHONES, emptyList()),
+            Group(SSH_ENVIRONMENTS, emptyList()),
             Group(WHERE_NEW_TASKS, listOf(USE_MAC, TASKS_AT_ONCE)),
-            Group(MESH, listOf(ADD_PHONE, ADD_COMPUTER)),
-            Group(CONNECTION, listOf(ADDRESS, YOUR_SERVERS)),
             Group(SHARED_LINKS, emptyList()),
         )
     }

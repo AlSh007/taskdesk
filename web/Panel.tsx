@@ -8,6 +8,7 @@ import { I } from './icons.tsx';
 import { ModelLabel } from './Models.tsx';
 import { placeName, usePlaces } from './Places.tsx';
 import { isArtifact, viewArtifact } from './Artifact.tsx';
+import { safeHref } from './links.ts';
 import { duration, kTok, tildify } from './md.tsx';
 import { isServerMode } from './mode.ts';
 import { isMine } from './team.ts';
@@ -267,9 +268,10 @@ function OutputRow({ o }: { o: Output }) {
         {body}
       </button>
     );
-  if (o.url || media)
+  const href = safeHref(o.url) ?? (media ? `${location.origin}${media}` : null);
+  if (href)
     return (
-      <a className="out-row" href={o.url ?? `${location.origin}${media}`} target="_blank" rel="noreferrer" title={`${tr(KIND_NAME[o.kind])} · ${o.url ?? o.path}`}>
+      <a className="out-row" href={href} target="_blank" rel="noreferrer" title={`${tr(KIND_NAME[o.kind])} · ${o.url ?? o.path}`}>
         {body}
       </a>
     );

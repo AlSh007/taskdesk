@@ -68,7 +68,7 @@ export function setHeadscaleForTest(fn: Headscale | null) {
 }
 
 type HsUser = { id: number | string; name: string };
-type HsNode = { id: number | string; name?: string; given_name?: string; givenName?: string; user?: { name?: string }; ip_addresses?: string[]; ipAddresses?: string[]; last_seen?: unknown; lastSeen?: unknown; online?: boolean; tags?: string[] };
+type HsNode = { id: number | string; name?: string; given_name?: string; givenName?: string; user?: { name?: string }; ip_addresses?: string[]; ipAddresses?: string[]; last_seen?: unknown; lastSeen?: unknown; online?: boolean; tags?: string[]; pre_auth_key?: { id?: number | string } | null; preAuthKey?: { id?: number | string } | null };
 
 /** An agent (or another task's agent through `api`) asks: never for joining or removing devices. Single-user: the
  *  person's own clicks act as 'system' (LOCAL_CTX), an agent as 'agent' or with `via`. */
@@ -181,7 +181,7 @@ export async function joinedWithOwnCode(person: string | null, nodeId: string): 
   if (!meshConfig() || !/^\d+$/.test(nodeId)) return false;
   const user = isMultiplayer() ? (person ? meshLogin(person) : null) : person === null ? meshLogin(SOLO_USER) : null;
   if (!user) return false;
-  let nodes: (HsNode & { pre_auth_key?: { id?: number | string } | null; preAuthKey?: { id?: number | string } | null })[];
+  let nodes: HsNode[];
   try {
     nodes = ((await headscale(['nodes', 'list'])) as typeof nodes | null) ?? [];
   } catch {
@@ -195,20 +195,53 @@ export async function joinedWithOwnCode(person: string | null, nodeId: string): 
   return !!note && note.user === user && note.kind === 'desktop' && Date.now() - Number(note.at) < KEEP_MS;
 }
 
-export type MeshDevice = { id: string; name: string; ip: string | null; online: boolean; lastSeen: string | null };
+/** What a device of the network is: the phone apps, a desktop app's computer, or another Taskdesk server. */
+export type DeviceKind = 'phone' | 'computer' | 'server';
+export type MeshDevice = { id: string; name: string; ip: string | null; online: boolean; lastSeen: string | null; kind: DeviceKind };
+
+/**
+ * The kind of a device: the code it joined with says it when the person made it here (a phone code or a desktop
+ * code), else its name: the phone apps join as "iphone", "ipad" or "android-<model>" (ios MeshNet.hostname, android
+ * MeshNode.hostname); everything else is a computer. A server is never one of a person's devices (the server's own
+ * node is tagged), so `server` only comes from a name like "taskdesk-server".
+ */
+export function deviceKind(name: string, joinedWith?: 'desktop' | 'phone' | null): DeviceKind {
+  if (joinedWith === 'phone') return 'phone';
+  const n = name.toLowerCase();
+  if (/^(iphone|ipad|android)(-|$)/.test(n)) return 'phone';
+  if (joinedWith === 'desktop') return 'computer';
+  if (/(^|-)taskdesk-server(-|$)/.test(n)) return 'server';
+  return 'computer';
+}
 
 /** The person's own devices on the mesh. */
 export async function meshDevices(ctx: Ctx): Promise<MeshDevice[]> {
   const user = userFor(ctx);
   if (!user || !meshConfig()) return [];
   const nodes = ((await headscale(['nodes', 'list'])) as HsNode[] | null) ?? [];
+  const keys = allKeys();
   return nodes
     .filter((n) => n.user?.name === user && !(n.tags ?? []).length)
     .map((n) => {
       const seen = (n.last_seen ?? n.lastSeen) as { seconds?: number | string } | string | undefined;
       const lastSeen = typeof seen === 'string' ? seen : seen?.seconds ? new Date(Number(seen.seconds) * 1000).toISOString() : null;
-      return { id: String(n.id), name: n.given_name ?? n.givenName ?? n.name ?? '', ip: (n.ip_addresses ?? n.ipAddresses ?? [])[0] ?? null, online: n.online === true, lastSeen };
+      const name = n.given_name ?? n.givenName ?? n.name ?? '';
+      const keyId = (n.pre_auth_key ?? n.preAuthKey)?.id;
+      const note = keyId != null ? keys[String(keyId)] : undefined;
+      return { id: String(n.id), name, ip: (n.ip_addresses ?? n.ipAddresses ?? [])[0] ?? null, online: n.online === true, lastSeen, kind: deviceKind(name, note?.user === user ? note.kind : null) };
     });
+}
+
+/**
+ * Which of the devices made this request ("This device" on Settings › Environments): its address on the network.
+ * Over serve's socket that is the last X-Forwarded-For entry (serve appends the client's own); a phone, whose
+ * requests reach the phone listener through a local forward, names its own network address in `?self=` (it knows
+ * it from its node). Only for showing which row is this device, never for a permission.
+ */
+export function selfDeviceId(devices: MeshDevice[], ip: string | null): string | null {
+  if (!ip) return null;
+  const a = ip.replace(/^::ffff:/, '').toLowerCase();
+  return devices.find((d) => d.ip && d.ip.toLowerCase() === a)?.id ?? null;
 }
 
 /** Removes one of the person's own devices from the mesh (it can no longer reach the server). */

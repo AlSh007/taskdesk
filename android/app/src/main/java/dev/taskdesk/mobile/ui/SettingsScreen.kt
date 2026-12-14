@@ -181,6 +181,8 @@ fun SettingsScreen(
                 openUrl = actions.openUrl,
                 bugOffers = actions.bugOffers,
                 onBack = close,
+                call = actions.call,
+                isServer = isServer,
             )
             "care/bugs" -> BugReportsListPage(bugReports?.reports.orEmpty(), actions.openTask) { SettingsNav.page = "care" }
             "memory" -> actions.call?.let { MemoryPage(it, offline, close) } ?: close()

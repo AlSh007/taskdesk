@@ -59,6 +59,7 @@ import dev.taskdesk.mobile.ui.SettingsScreen
 import dev.taskdesk.mobile.ui.TodoActions
 import dev.taskdesk.mobile.ui.TodosScreen
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import dev.taskdesk.mobile.push.Push
 import dev.taskdesk.mobile.ui.CardActions
 import dev.taskdesk.mobile.ui.ChatScreen
@@ -146,6 +147,20 @@ class MainActivity : ComponentActivity() {
                 val hasBrowser by store.hasBrowser.collectAsState()
                 /** The live view over everything (a card's sign-in page or the chat's globe); "" = what is open. */
                 var liveUrl by rememberSaveable { mutableStateOf<String?>(null) }
+                // A settings change with Undo (SettingsUndo.kt), in the same toast as a decision's.
+                val undoScope = androidx.compose.runtime.rememberCoroutineScope()
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    val post: (String, suspend () -> Unit) -> Unit = { text, back -> store.toast.value = Store.Toast(text, undo = { undoScope.launch { runCatching { back() } } }) }
+                    SettingsUndo.post = post
+                    onDispose { if (SettingsUndo.post === post) SettingsUndo.post = null }
+                }
+                // Open links in › Server browser (LinkOpening.kt): a tapped link opens in this live view.
+                LaunchedEffect(hasBrowser) { LinkOpening.serverBrowser.value = hasBrowser }
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    val hook: (String) -> Boolean = { u -> liveUrl = u; true }
+                    LinkOpening.live = hook
+                    onDispose { if (LinkOpening.live === hook) LinkOpening.live = null }
+                }
                 val todos by store.todos.collectAsState()
                 val handingTodo by store.handingTodo.collectAsState()
                 val issues by store.issues.collectAsState()
@@ -361,6 +376,7 @@ class MainActivity : ComponentActivity() {
                                 onPreview = store::previewBug,
                                 onSend = store::sendBug,
                                 onGithub = store::bugToGithub,
+                                onIssue = store::bugIssue,
                                 repo = bugReports?.repo,
                                 github = bugReports?.github,
                             )
@@ -379,7 +395,8 @@ class MainActivity : ComponentActivity() {
                         usageReport && pairing != null -> {
                             BackHandler { usageReport = false }
                             dev.taskdesk.mobile.ui.UsageReportScreen(
-                                load = { d, m -> if (m != null) Api(pairing!!).usage(m) else Api(pairing!!).usage(d) },
+                                load = { d, m, waitPlans -> Api(pairing!!).usage(d, m, waitPlans) },
+                                setPlan = { account, plan -> Api(pairing!!).setUsagePlan(account, plan) },
                                 onBack = { usageReport = false },
                                 onOpenTask = { tid -> usageReport = false; store.setTab(Store.Tab.TASKS); store.open(tid) },
                                 onLimits = { usageReport = false; dev.taskdesk.mobile.ui.SettingsNav.page = "accounts" },
