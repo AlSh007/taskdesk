@@ -1734,7 +1734,7 @@ onSmsChange((r, change) => {
     t.unref?.();
     return;
   }
-  if (change === 'used') return;
+  if (change === 'used' || change === 'returned') return;
   activity(r.taskId, 'access', r.state === 'approved' ? `SMS code for ${r.site} sent from the phone${r.sender ? ` (SMS from ${r.sender})` : ''}` : r.state === 'denied' ? `SMS code for ${r.site} denied` : r.endedBy === 'task' ? `SMS code request for ${r.site} closed with the task` : r.endedBy === 'replaced' ? `SMS code request for ${r.site} closed: too many open requests of this task` : `SMS code for ${r.site} not typed in time (it holds 5 minutes)`);
   if (smsWaited(r.id)) return;
   if (r.state === 'approved') void send(r.taskId, `[Taskdesk: ${name} sent the SMS code for ${r.site}. Call sms_code again now (the code page open); it holds for 5 minutes.]`, 'continue', 'system');
