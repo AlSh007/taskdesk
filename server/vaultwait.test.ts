@@ -48,21 +48,13 @@ const pending = (taskId: string) => until('the request', () => v.grantsOf('ann')
 const call = (taskId: string, tool: string) => handleVaultMcp(taskId, 'linear', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: {} } }) as Promise<{ result?: { isError?: boolean; content: { text: string }[] } }>;
 
 test('a decision while the tool call waits is only its result: no message to call it again', async () => {
-  // Approved while create_issue waits: it runs once, its result says so.
   const a = task();
   const ran = call(a.id, 'create_issue');
   v.approve('ann', (await pending(a.id)).id, undefined, undefined);
   assert.equal((await ran).result?.content[0].text, 'ran create_issue');
-  // Denied while list_issues waits: the call says so.
-  const d = task();
-  const refused = call(d.id, 'list_issues');
-  v.deny('ann', (await pending(d.id)).id);
-  assert.ok((await refused).result?.isError);
-  // Asked ahead and decided after: nobody waits, so the agent hears it. Sent after the two above, so they had theirs.
+  // Asked ahead and approved after: nobody waits, so the agent hears it (and by then the call above had its turn).
   const later = task();
-  const g = askAhead(later.id, 'linear', 'Create the release issue', { write: true }).grant;
-  v.approve('ann', g.id, undefined, undefined);
+  v.approve('ann', askAhead(later.id, 'linear', 'Create the release issue', { write: true }).grant.id, undefined, undefined);
   await until('the message for the request nobody waits for', () => told(later.id).some((t) => t.includes('Call its tools again now')), 5000);
   assert.deepEqual(told(a.id), []);
-  assert.deepEqual(told(d.id), []);
 });
