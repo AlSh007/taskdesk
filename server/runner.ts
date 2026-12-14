@@ -4147,6 +4147,10 @@ async function settleTurn(taskId: string, run: Run) {
   }
   // The orchestrator already sent these to the person inside the tool call.
   if (outcome.ask || outcome.done) {
+    // A scheduled run that ended on a card counts like a plain end: its last run, and its failure count (a card is
+    // no "Failed:" end, so the count starts again).
+    if (scheduled && jobId) noteLast(taskId, jobId, outcome.lastText || outcome.done?.summary || '');
+    const paused = scheduled && jobId ? countFailure(taskId, jobId, outcome.lastText) : false;
     // A workflow's done card with nothing to pick or do goes back to Workflows by itself (the "Back to Workflows"
     // click), so the person hears from it again only when there is something to decide. An open card still waits.
     const jobs = getTask(taskId)?.workflow?.jobs.length ?? 0;
@@ -4155,7 +4159,7 @@ async function settleTurn(taskId: string, run: Run) {
       activity(taskId, 'archive', 'Back to Workflows: nothing left to decide');
       return;
     }
-    updateTask(taskId, { status: 'input', pending: outcome.done ? 'done' : 'ask' });
+    updateTask(taskId, { status: 'input', pending: outcome.done && !paused ? 'done' : 'ask' });
     return;
   }
   // The person asked for a compact (the Compact button, ⇧C, /compact): the session summarized itself and the agent has
