@@ -640,6 +640,13 @@ export function issuesDone(taskId: string) {
   for (const i of done) pushToCard(i);
 }
 
+/** Done by Archive (syncFromTask), not by the agent's done report or a person: its last change is Taskdesk's Done.
+ *  A done card's to-do follows its card instead (ticked there, `syncCardTodos`). */
+const closedByArchive = (i: Issue) => {
+  const last = i.activity?.at(-1);
+  return !i.card && last?.by === 'taskdesk' && last.text === `set the status to ${STATUS_NAME.done}`;
+};
+
 /** Keeps the issues in step with their task: the title of an issue Taskdesk made, Done on Archive, the folder's group,
  *  and what happens when the task goes away. */
 export function syncFromTask(task: Task) {
@@ -670,6 +677,11 @@ export function syncFromTask(task: Task) {
     }
     if (task.status === 'archived' && !closed(i.status)) {
       apply(f, i, { status: 'done' }, 'taskdesk');
+      pushed.push(i);
+      changed = true;
+    } else if (task.status !== 'archived' && i.status === 'done' && closedByArchive(i)) {
+      // The task left Archive (Unarchive, Undo, a reply): the issue Archive closed is open again, as the task is.
+      apply(f, i, { status: 'progress' }, 'taskdesk');
       pushed.push(i);
       changed = true;
     }

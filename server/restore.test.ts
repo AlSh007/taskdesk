@@ -36,3 +36,17 @@ test('undo of an idle task puts back its state as before', async () => {
   const t = await undoArchive('input', 'done');
   assert.deepEqual([t.status, t.pending], ['input', 'done']);
 });
+
+test("Unarchive and Undo of Archive put the task's own issue back in progress", async () => {
+  const issues = await import('./issues.ts');
+  issues.watchTasks();
+  for (const back of ['unarchive', 'restore'] as const) {
+    const t = store.createTask({ prompt: 'Fix the login page', cwd: dir, model: 'opus' });
+    store.updateTask(t.id, { status: 'input', pending: 'reply' });
+    const i = issues.issueForTask(null, store.getTask(t.id)!)!;
+    await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/archive`, {});
+    assert.equal(issues.findIssue(null, i.id)!.status, 'done', 'Archive is done');
+    await callApi(LOCAL_CTX, 'POST', `/api/tasks/${t.id}/${back}`, { status: 'input', pending: 'reply' });
+    assert.equal(issues.findIssue(null, i.id)!.status, 'progress', `${back}: the task is back, so is its issue`);
+  }
+});
