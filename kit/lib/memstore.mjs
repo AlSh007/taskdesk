@@ -822,18 +822,24 @@ export function importAll({ home = os.homedir(), store = new Store(storeDir(home
 }
 
 /**
- * The folder of a Claude Code project from its folder name in ~/.claude/projects (the path with every "/" and "." made
- * "-"): walks the disk from / and takes the parts that exist. null when no folder fits (then the note stays for all).
+ * The folder of a Claude Code project from its folder name in ~/.claude/projects (the path with every character but
+ * letters and digits made "-"): walks the disk from / and takes the parts that exist. null when no folder fits (then the note stays for all).
  */
 export function projectPath(encoded, home = os.homedir()) {
   if (!/^-/.test(encoded)) return null
   const parts = encoded.slice(1).split('-')
   const walk = (dir, i) => {
     if (i === parts.length) return dir
+    // Claude Code writes every character but letters and digits as "-" (a space, "_", "@"): the folders here that read so.
+    let here = []
+    try {
+      here = fs.readdirSync(dir)
+    } catch {}
     for (let j = parts.length; j > i; j--) {
       const seg = parts.slice(i, j)
       // A part with "-" or "." inside (a hidden folder "-.x" shows as "--x"): try both joins.
-      for (const name of new Set([seg.join('-'), seg.join('.'), seg[0] === '' ? `.${seg.slice(1).join('-')}` : null].filter(Boolean))) {
+      const same = here.filter((x) => x.replace(/[^A-Za-z0-9]/g, '-') === seg.join('-'))
+      for (const name of new Set([seg.join('-'), seg.join('.'), seg[0] === '' ? `.${seg.slice(1).join('-')}` : null, ...same].filter(Boolean))) {
         const next = path.join(dir, name)
         try {
           if (fs.statSync(next).isDirectory()) {
