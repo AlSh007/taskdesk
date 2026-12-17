@@ -72,7 +72,8 @@ test('startup makes a phone token for every person and keeps existing ones', asy
   const mode = (f: string) => fs.statSync(f).mode & 0o777;
   try {
     const until = Date.now() + 20_000;
-    while (Date.now() < until && !(fs.existsSync(kim) && mode(path.join(dir, 'sam')) === 0o600) && child.exitCode === null) await new Promise((r) => setTimeout(r, 200));
+    // The folder's mode is set last (ensureMobileTokens): a token file is there before its token is written.
+    while (Date.now() < until && mode(dir) !== 0o700 && child.exitCode === null) await new Promise((r) => setTimeout(r, 200));
     assert.ok(fs.existsSync(kim), log);
     const kimToken = fs.readFileSync(kim, 'utf8').trim();
     assert.ok(kimToken.length >= 32);
